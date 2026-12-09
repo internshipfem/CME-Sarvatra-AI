@@ -28,7 +28,11 @@ const nasSearch = (() => {
             status.textContent = folder.name + ' · PDF and Word files are sent to Sarvatra for text extraction.';
             disconnect.hidden = false;
         } catch (error) {
-            if (error.name !== 'AbortError') status.textContent = 'Folder access was unavailable.';
+            if (error.name === 'AbortError') {
+                if (!folder) status.textContent = 'No folder selected.';
+            } else {
+                status.textContent = 'Folder access was unavailable.';
+            }
         }
     };
     disconnect.onclick = () => {

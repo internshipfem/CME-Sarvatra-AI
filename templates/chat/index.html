@@ -24,7 +24,7 @@
                 </div>
             </div>
 
-            <button type="button" class="btn-new-chat" id="btnNewChat" onclick="startNewConversation()">
+            <button type="button" class="btn-new-chat" id="btnNewChat">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                     <line x1="12" y1="5" x2="12" y2="19"></line>
                     <line x1="5" y1="12" x2="19" y2="12"></line>
@@ -202,10 +202,10 @@
                         <div class="empty-logo" style="background: transparent; box-shadow: none; width: 80px; height: 80px;">
                             <img src="{% static 'img/CME_logo.png' %}" alt="CME Logo" style="width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.4));">
                         </div>
-                        <div style="display: inline-flex; align-items: center; gap: 8px; background: var(--cme-maroon-subtle); border: 1px solid var(--cme-maroon); padding: 4px 14px; border-radius: 9999px; font-size: 0.76rem; color: #fca5a5; font-weight: 600; letter-spacing: 0.04em; margin-bottom: 8px;">
+                        <div class="empty-corps-pill">
                             CORPS OF ENGINEERS • MILITARY DRAFTING &amp; STAFF PROCEDURES
                         </div>
-                        <h2 class="empty-title" style="font-size: 1.65rem; margin-top: 2px; font-weight: 700; color: #f8fafc; font-family: var(--font-sans);">Drafting Suite &amp; Military Assistant</h2>
+                        <h2 class="empty-title empty-hero-title">Drafting Suite &amp; Military Assistant</h2>
                         <p style="font-size: 0.85rem; color: var(--text-muted); max-width: 680px; margin-top: 4px; line-height: 1.45;">Standardized Indian Army staff work, doctrinal formulations, and engineering trial documentation aligned with CME operational manuals.</p>
 
                         <!-- Document Options Selection Grid -->
@@ -400,13 +400,15 @@
         <!-- Chat Input Form & Attached Files Tray -->
         <div class="chat-input-wrapper">
             <div class="staged-files-bar" id="stagedFilesBar"></div>
-            {% if hosted_nas_available %}
-            <label><input type="checkbox" id="searchHostedNas"> Search CME shared folder</label>
-            {% endif %}
-            <div>
-                <button type="button" id="nasChoose">Search NAS folder</button>
-                <button type="button" id="nasDisconnect" hidden>Disconnect folder</button>
-                <span id="nasStatus" role="status"></span>
+            <div class="nas-toolbar">
+                {% if hosted_nas_available %}
+                <label class="nas-hosted-toggle"><input type="checkbox" id="searchHostedNas"> <span>Search CME shared folder</span></label>
+                {% endif %}
+                <div class="nas-folder-controls">
+                    <button type="button" id="nasChoose" class="btn-nas-control">Search NAS folder</button>
+                    <button type="button" id="nasDisconnect" class="btn-nas-control btn-nas-disconnect" hidden>Disconnect folder</button>
+                    <span id="nasStatus" class="nas-status-text" role="status"></span>
+                </div>
             </div>
             <dialog id="nasSource">
                 <form method="dialog"><button>Close source</button></form>
@@ -683,8 +685,8 @@
                         </div>
                         <div class="preview-status-right">
                             <span id="docResultMeta"></span>
-                            <button type="button" id="openPreviousVersion" hidden>Open previous version</button>
-                            <button type="button" id="restorePreviousVersion" hidden>Restore previous version</button>
+                            <button type="button" id="openPreviousVersion" class="btn-studio-version" hidden>Open previous version</button>
+                            <button type="button" id="restorePreviousVersion" class="btn-studio-version" hidden>Restore previous version</button>
                         </div>
                     </div>
 
@@ -1146,6 +1148,6 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{% static 'js/nas-search.js' %}?v=3.8.4"></script>
-<script src="{% static 'js/chat.js' %}?v=3.8.4"></script>
+<script src="{% static 'js/nas-search.js' %}?v=3.9.0"></script>
+<script src="{% static 'js/chat.js' %}?v=3.9.0"></script>
 {% endblock %}

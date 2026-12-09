@@ -221,22 +221,27 @@ def _extract_parameter_updates(instruction, fields):
 
     # 2. Letterhead / Formation update
     if any(k in inst_lower for k in ['combat engineering', 'fce']):
+        updated['letterhead_preset'] = 'fce'
         updated['organization'] = 'FACULTY OF COMBAT ENGINEERING'
         updated['sub_header'] = 'College of Military Engineering, Dapodi, Pune – 411031'
         updated['from_department'] = 'Faculty of Combat Engineering'
     elif any(k in inst_lower for k in ['elec & mech', 'feme', 'electrical and mechanical']):
+        updated['letterhead_preset'] = 'feme'
         updated['organization'] = 'FACULTY OF ELEC & MECH ENGINEERING'
         updated['sub_header'] = 'College of Military Engineering, Dapodi, Pune – 411031'
         updated['from_department'] = 'Faculty of Electrical & Mechanical Engineering'
     elif any(k in inst_lower for k in ['cadets training wing', 'ctw']):
+        updated['letterhead_preset'] = 'ctw'
         updated['organization'] = 'CADETS TRAINING WING'
         updated['sub_header'] = 'College of Military Engineering, Dapodi, Pune – 411031'
         updated['from_department'] = 'Cadets Training Wing'
     elif any(k in inst_lower for k in ['information technology', 'cme-it', 'it wing']):
+        updated['letterhead_preset'] = 'cme_it'
         updated['organization'] = 'FACULTY OF INFORMATION TECHNOLOGY'
         updated['sub_header'] = 'College of Military Engineering, Dapodi, Pune – 411031'
         updated['from_department'] = 'Faculty of Information Technology'
     elif any(k in inst_lower for k in ['hq cme', 'headquarters cme', 'headquarters']):
+        updated['letterhead_preset'] = 'hq_cme'
         updated['organization'] = 'COLLEGE OF MILITARY ENGINEERING'
         updated['sub_header'] = 'Dapodi, Pune - 411031 | Corps of Engineers'
         updated['from_department'] = 'Headquarters'
@@ -244,6 +249,7 @@ def _extract_parameter_updates(instruction, fields):
         lh_match = re.search(r'(?:change|set|update)\s+(?:the\s+)?letterhead\s+(?:to\s+)?(.+)', instruction, flags=re.IGNORECASE)
         if lh_match:
             custom_lh = lh_match.group(1).strip().rstrip('.')
+            updated['letterhead_preset'] = 'custom'
             updated['organization'] = custom_lh.upper()
 
     # 3. Subject update – stop capture at comma, semicolon, or ' and <verb>'

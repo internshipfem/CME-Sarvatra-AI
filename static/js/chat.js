@@ -38,6 +38,8 @@ function onLetterheadPresetChanged(val) {
     }
     const preset = LETTERHEAD_PRESETS[val];
     if (preset) {
+        const deptInput = document.getElementById('doc_field_from_department');
+        if (deptInput && preset.dept) deptInput.value = preset.dept;
         updatePaperLetterhead(preset.org, preset.sub, preset.dept);
     }
 }
@@ -167,7 +169,12 @@ document.addEventListener('DOMContentLoaded', () => {
     setupDragAndDrop();
     setupCopyButtonDelegation();
     setupEventHandlers();
-    scrollToBottom();
+    if (document.querySelectorAll('.message-row').length > 0) {
+        scrollToBottom();
+    } else {
+        const container = document.getElementById('messagesContainer');
+        if (container) container.scrollTop = 0;
+    }
 
     // Auto-focus chat input
     const textarea = document.getElementById('chatTextarea');
@@ -1462,6 +1469,7 @@ let activeSessionPasscode = '';
 
 let isDocumentDirty = false;
 let paperAutoSaveTimer = null;
+let currentPreviewSigStyle = window.USER_SIG_STYLE || 'military';
 
 function getDocTypeSvg(type) {
     switch (type) {
@@ -1477,6 +1485,8 @@ function getDocTypeSvg(type) {
             return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>';
         case 'technical_report':
             return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>';
+        case 'leave_application':
+            return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><path d="M9 14l2 2 4-4"></path></svg>';
         default:
             return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
     }
@@ -1543,6 +1553,10 @@ function applyClassificationState() {
             }
         }
     });
+    const footerWrap = bottomStamp ? bottomStamp.parentElement : null;
+    if (footerWrap && footerWrap.classList.contains('paper-classified-footer')) {
+        footerWrap.style.marginTop = current.key === 'NONE' ? '8px' : '24px';
+    }
 }
 
 function triggerStudioDatePicker(e) {
@@ -1719,6 +1733,19 @@ const DOC_DEFINITIONS = {
         optional: [
             { name: 'abstract', label: 'Executive Summary', type: 'textarea', placeholder: 'Executive summary...' }
         ]
+    },
+    leave_application: {
+        title: 'Leave Application',
+        required: [
+            { name: 'leave_type', label: 'Leave Type', placeholder: 'e.g. Casual Leave / Annual Leave / Station Leave' },
+            { name: 'from_date', label: 'From Date', placeholder: 'e.g. 15 Dec 2026' },
+            { name: 'to_date', label: 'To Date', placeholder: 'e.g. 20 Dec 2026' },
+            { name: 'key_points', label: 'Reason for Leave', type: 'textarea', placeholder: 'State the reason for proceeding on leave...' }
+        ],
+        optional: [
+            { name: 'station_address', label: 'Station / Contact Address During Leave', placeholder: 'Address or contact during leave...' },
+            { name: 'relieving_officer', label: 'Relieving / Handover Officer', placeholder: 'Name & rank of relieving officer...' }
+        ]
     }
 };
 
@@ -1742,7 +1769,8 @@ const ARCHETYPE_FORM_CODES = {
     meeting_minutes: 'Form: MOM-CONF',
     office_note: 'Form: NOTE-SHEET',
     office_order: 'Form: ORDER-GEN',
-    technical_report: 'Form: TECH-REP'
+    technical_report: 'Form: TECH-REP',
+    leave_application: 'Form: LVE-APP'
 };
 
 function switchModalDocType(docType, preserveDoc = false) {
@@ -1751,6 +1779,7 @@ function switchModalDocType(docType, preserveDoc = false) {
 
     if (!preserveDoc) {
         currentGeneratedDocId = null;
+        currentPreviewSigStyle = window.USER_SIG_STYLE || 'military';
         document.getElementById('openPreviousVersion').hidden = true;
         document.getElementById('restorePreviousVersion').hidden = true;
         isDocumentDirty = false;
@@ -1978,11 +2007,14 @@ function collectCurrentFormFields() {
     if (!fields.from_employee_id) fields.from_employee_id = window.USER_EMP_ID || 'EMP-001';
 
     const lhPreset = document.getElementById('doc_field_letterhead_preset')?.value;
-    if (lhPreset && LETTERHEAD_PRESETS[lhPreset]) {
-        if (!fields.organization) fields.organization = LETTERHEAD_PRESETS[lhPreset].org;
-        if (!fields.sub_header) fields.sub_header = LETTERHEAD_PRESETS[lhPreset].sub;
-        if (!fields.from_department || fields.from_department === 'Combat Engineering Wing') {
-            fields.from_department = LETTERHEAD_PRESETS[lhPreset].dept;
+    if (lhPreset) {
+        fields.letterhead_preset = lhPreset;
+        if (LETTERHEAD_PRESETS[lhPreset]) {
+            if (!fields.organization) fields.organization = LETTERHEAD_PRESETS[lhPreset].org;
+            if (!fields.sub_header) fields.sub_header = LETTERHEAD_PRESETS[lhPreset].sub;
+            if (!fields.from_department || fields.from_department === 'Combat Engineering Wing') {
+                fields.from_department = LETTERHEAD_PRESETS[lhPreset].dept;
+            }
         }
     }
 
@@ -2052,6 +2084,17 @@ function setupLivePreviewSync() {
             const el = document.getElementById('docPaperSubjectText');
             if (el) {
                 el.textContent = subInput.value.trim().toUpperCase() || '[OFFICIAL SUBJECT LINE WILL APPEAR HERE]';
+            }
+        };
+    }
+
+    const leaveTypeInput = document.getElementById('doc_field_leave_type');
+    if (leaveTypeInput) {
+        leaveTypeInput.oninput = () => {
+            const el = document.getElementById('docPaperSubjectText');
+            if (el) {
+                const lt = leaveTypeInput.value.trim().toUpperCase() || 'CASUAL LEAVE';
+                el.textContent = `APPLICATION FOR ${lt}`;
             }
         };
     }
@@ -2842,8 +2885,10 @@ ${sigGraphicHtml}
     `;
 
     const isNoneClass = currentClassification === 'NONE';
-    const topBadgeHtml = isNoneClass ? '' : `<span class="paper-classified-badge stamp-${currentClassification.toLowerCase()}" id="docPaperClassTop">${currentClassification}</span>`;
-    const botBadgeHtml = isNoneClass ? '' : `<span class="paper-classified-badge stamp-${currentClassification.toLowerCase()}" id="docPaperClassBottom">${currentClassification}</span>`;
+    const stampClass = isNoneClass ? '' : `stamp-${currentClassification.toLowerCase()}`;
+    const stampStyle = isNoneClass ? ' style="display: none;"' : '';
+    const topBadgeHtml = `<span class="paper-classified-badge ${stampClass}" id="docPaperClassTop"${stampStyle}>${isNoneClass ? '' : currentClassification}</span>`;
+    const botBadgeHtml = `<span class="paper-classified-badge ${stampClass}" id="docPaperClassBottom"${stampStyle}>${isNoneClass ? '' : currentClassification}</span>`;
 
     return `
         <div class="paper-sheet">
@@ -3319,6 +3364,24 @@ function loadDocumentIntoStudio(doc) {
         if (doc.fields.classification) {
             setClassification(doc.fields.classification);
         }
+        if (doc.fields.signature_style) {
+            currentPreviewSigStyle = doc.fields.signature_style;
+        }
+        const presetSelect = document.getElementById('doc_field_letterhead_preset');
+        if (presetSelect) {
+            let matchedPreset = doc.fields.letterhead_preset || '';
+            if (!matchedPreset && doc.fields.organization) {
+                const orgUpper = String(doc.fields.organization).trim().toUpperCase();
+                for (const [key, preset] of Object.entries(LETTERHEAD_PRESETS)) {
+                    if (preset.org.toUpperCase() === orgUpper) {
+                        matchedPreset = key;
+                        break;
+                    }
+                }
+                if (!matchedPreset) matchedPreset = 'custom';
+            }
+            presetSelect.value = matchedPreset || 'hq_cme';
+        }
     }
 
     // Render live paper preview with actual content
@@ -3459,6 +3522,7 @@ async function handleSaveProfileSettings() {
             window.USER_DEPT = prof.department;
             window.USER_EMP_ID = prof.employee_id;
             window.USER_SIG_STYLE = prof.signature_style;
+            currentPreviewSigStyle = prof.signature_style || 'military';
 
             // Update sidebar footer
             const sName = document.getElementById('sidebarUserName');
@@ -3518,7 +3582,6 @@ async function handleSaveProfileSettings() {
 }
 
 /* In-Studio Quick Signature Editor */
-let currentPreviewSigStyle = 'military';
 
 function openSignatureQuickModal(e) {
     if (e && typeof e.stopPropagation === 'function') e.stopPropagation();

@@ -56,12 +56,26 @@ ALLOWED_HOSTS = [host.strip() for host in os.environ.get(
 CSRF_TRUSTED_ORIGINS = [
     'http://localhost:8000',
     'http://127.0.0.1:8000',
+    'https://localhost',
+    'https://127.0.0.1',
     'http://*.cme.in',
+    'https://*.cme.in',
     'http://*.cme.mil',
+    'https://*.cme.mil',
 ]
+for _host in ALLOWED_HOSTS:
+    if _host not in ('*', 'localhost', '127.0.0.1', '[::1]'):
+        CSRF_TRUSTED_ORIGINS.extend([f'https://{_host}', f'http://{_host}'])
+CSRF_TRUSTED_ORIGINS.extend([
+    o.strip() for o in os.environ.get('DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()
+])
 if os.environ.get('SARVATRA_HTTPS_PROXY') == '1':
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_HSTS_SECONDS = int(os.environ.get('SARVATRA_HSTS_SECONDS', '31536000'))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = False
+    SECURE_CONTENT_TYPE_NOSNIFF = True
 
 
 # Application definition

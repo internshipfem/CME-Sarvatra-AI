@@ -273,6 +273,7 @@ def generate_content(doc_type, fields, model_name=None):
     if not model_name:
         models = ollama_client.get_installed_models()
         model_name = models[0] if models else 'llama3:latest'
+    model_name = re.sub(r'\s*\(military engine\)\s*$', '', model_name).strip() or 'llama3:latest'
 
     # Check Ollama health before streaming
     if not ollama_client.check_health():
@@ -333,6 +334,7 @@ def revise_content(original_content, revision_instruction, model_name=None):
     if not model_name:
         models = ollama_client.get_installed_models()
         model_name = models[0] if models else 'llama3:latest'
+    model_name = re.sub(r'\s*\(military engine\)\s*$', '', model_name).strip() or 'llama3:latest'
 
     if not ollama_client.check_health():
         revised = _apply_offline_revision(original_content, revision_instruction)
