@@ -57,6 +57,7 @@ def build_meeting_minutes(fields, body_content):
     # 3. Details Table
     details = [
         ('DATE & TIME', date_str),
+        ('STATION', fields.get('station')),
         ('VENUE', venue),
         ('CHAIRPERSON', chairperson),
         ('ATTENDEES', attendees),

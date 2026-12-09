@@ -10,6 +10,8 @@ urlpatterns = [
     path('api/conversations/<uuid:conversation_id>/send/', views.send_message_stream, name='send_message_stream'),
     path('api/models/', views.get_models_api, name='get_models_api'),
     path('api/upload/', views.upload_file_api, name='upload_file_api'),
+    path('api/search/extract/', views.extract_search_file_api, name='extract_search_file_api'),
+    path('api/search/nas/source/<str:token>/', views.hosted_nas_source_api, name='hosted_nas_source_api'),
     
     # Document Creation Agent Endpoints
     path('api/templates/', views.list_document_types_api, name='list_document_types_api'),
@@ -29,6 +31,7 @@ urlpatterns = [
     # Signatures & Profile APIs
     path('api/signatures/', views.list_signatures_api, name='list_signatures_api'),
     path('api/signatures/upload/', views.upload_signature_api, name='upload_signature_api'),
+    path('api/signatures/<uuid:signature_id>/image/', views.signature_image_api, name='signature_image_api'),
     path('api/signatures/<uuid:signature_id>/delete/', views.delete_signature_api, name='delete_signature_api'),
     path('api/signatures/<uuid:signature_id>/set-default/', views.set_default_signature_api, name='set_default_signature_api'),
     path('api/profile/update/', views.update_profile_api, name='update_profile_api'),

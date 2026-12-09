@@ -41,14 +41,16 @@ def _get_or_create_secret_key():
             f.write(new_k)
         return new_k
     except Exception:
-        return 'django-insecure--!@jo3&=x88^e)jp0(wcts)v*!br^h6zdr#d4whk8efh*j=9in'
+        raise RuntimeError('Set SECRET_KEY or make the application data directory writable.')
 
 SECRET_KEY = _get_or_create_secret_key()
 
 # DEBUG: True in local dev/desktop by default; set DJANGO_DEBUG=False for strict production
-DEBUG = os.environ.get('DJANGO_DEBUG', 'True').lower() in ('true', '1')
+DEBUG = os.environ.get('DJANGO_DEBUG', 'False').lower() in ('true', '1')
 
-ALLOWED_HOSTS = ['*']
+ALLOWED_HOSTS = [host.strip() for host in os.environ.get(
+    'DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1,[::1]'
+).split(',') if host.strip()]
 
 # Central intranet / domain support
 CSRF_TRUSTED_ORIGINS = [
@@ -57,6 +59,9 @@ CSRF_TRUSTED_ORIGINS = [
     'http://*.cme.in',
     'http://*.cme.mil',
 ]
+if os.environ.get('SARVATRA_HTTPS_PROXY') == '1':
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 
 
 # Application definition
@@ -167,6 +172,7 @@ LOGOUT_REDIRECT_URL = 'login'
 
 # Ollama Host Configuration (Central host or local fallback)
 OLLAMA_BASE_URL = os.environ.get('OLLAMA_BASE_URL', 'http://127.0.0.1:11434')
+NAS_SEARCH_ROOT = os.environ.get('SARVATRA_NAS_ROOT', '').strip()
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/3.2/ref/settings/#default-auto-field
@@ -186,3 +192,5 @@ SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 
 # Default Model for standard node deployment
 DEFAULT_MODEL = os.environ.get('DEFAULT_MODEL', 'llama3:latest')
+# The workstation profile can cap the model's context without changing its files.
+OLLAMA_CONTEXT_TOKENS = int(os.environ.get('OLLAMA_CONTEXT_TOKENS', '0'))

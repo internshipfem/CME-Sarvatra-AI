@@ -151,6 +151,7 @@ class GeneratedDocument(models.Model):
     model_used = models.CharField(max_length=100, default='')
     generation_time = models.FloatField(null=True, blank=True)
     version = models.PositiveIntegerField(default=1)
+    previous_version = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True)
 
     # Security Lock & Passcode Protection
     is_locked = models.BooleanField(default=False)

@@ -1,4 +1,5 @@
 import os
+import io
 import re
 import logging
 import zipfile
@@ -8,6 +9,38 @@ logger = logging.getLogger(__name__)
 
 # Max characters of extracted text to include in prompt context (to avoid exceeding Ollama context)
 MAX_EXTRACTED_CHARS = 40000
+
+
+def extract_search_sections(data, extension):
+    """Extract bounded, addressable passages from a file read by the browser."""
+    if extension == '.pdf':
+        from PyPDF2 import PdfReader
+
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            raise ValueError('Password-protected PDF')
+        budget = MAX_EXTRACTED_CHARS
+        sections = []
+        for index in range(min(len(reader.pages), 100)):
+            content = (reader.pages[index].extract_text() or '')[:budget]
+            if content.strip():
+                sections.append({'location': f'page {index + 1}', 'text': content})
+                budget -= len(content)
+            if not budget:
+                break
+        return sections
+
+    with zipfile.ZipFile(io.BytesIO(data)) as package:
+        document = package.getinfo('word/document.xml')
+        if document.file_size > 2 * 1024 * 1024:
+            raise ValueError('Document exceeds extraction limit')
+        namespace = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+        root = ET.fromstring(package.read(document))
+        paragraphs = [
+            ''.join(node.itertext()) for node in root.iter(namespace + 'p')
+        ]
+        text = '\n'.join(paragraphs)[:MAX_EXTRACTED_CHARS]
+        return [{'location': 'document text', 'text': text}] if text.strip() else []
 
 
 def extract_text_from_file(file_path, original_filename=None):

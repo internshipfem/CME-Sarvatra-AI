@@ -197,8 +197,24 @@ function renderMarkdownText(rawMarkdown) {
 }
 
 function enhanceMarkdownElements(html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const allowed = new Set('A B BLOCKQUOTE BR CODE DEL EM H1 H2 H3 H4 H5 H6 HR I LI OL P PRE S STRONG TABLE TBODY TD TH THEAD TR UL'.split(' '));
+    for (const element of template.content.querySelectorAll('*')) {
+        if (!allowed.has(element.tagName)) {
+            element.replaceWith(document.createTextNode(element.textContent));
+            continue;
+        }
+        for (const { name, value } of [...element.attributes]) {
+            const localDocument = /^\/api\/documents\/[0-9a-f-]{36}\/(?:download|pdf)\/$/i.test(value);
+            const safeLink = element.tagName === 'A' && name === 'href' &&
+                (/^https?:\/\//i.test(value) || localDocument);
+            const language = element.tagName === 'CODE' && name === 'class' && /^language-[\w+-]+$/.test(value);
+            if (!safeLink && !language) element.removeAttribute(name);
+        }
+    }
     const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = html;
+    tempDiv.append(template.content);
 
     // 1. Enhance Code Blocks with Language Header & Copy Button
     tempDiv.querySelectorAll('pre code').forEach((codeBlock) => {
@@ -414,6 +430,18 @@ async function sendMessage() {
     if (!prompt && stagedFiles.length === 0) {
         return;
     }
+    if (stagedFiles.some(file => file.isUploading)) {
+        showToast('Wait for the attachments to finish uploading.', 'error');
+        return;
+    }
+    const selectedDraft = currentGeneratedDocId;
+    const stationChange = prompt.match(/^(?:change|set|update)\s+(?:the\s+)?station\s+to\s+(.+?)(?=\s+and\s+(?:keep|leave|change|set|update)\b|[.;]?$)/i);
+    const reviseStation = selectedDraft && stationChange && !stagedFiles.length;
+    if (reviseStation) {
+        const oldStation = document.getElementById('docPaperStation')?.textContent?.trim() || '(blank)';
+        const title = document.getElementById('docPaperSubject')?.textContent?.trim() || 'Selected draft';
+        if (!window.confirm(`${title}\nStation: ${oldStation} → ${stationChange[1].trim()}\nSave as a new Word version?`)) return;
+    }
 
     // Hide empty state if present
     const emptyState = document.getElementById('emptyState');
@@ -486,6 +514,15 @@ async function sendMessage() {
     const fileIds = currentFiles.map(f => f.id);
 
     try {
+        const useHostedNas = document.getElementById('searchHostedNas')?.checked &&
+            !fileIds.length && !reviseStation;
+        const useFolder = !useHostedNas && nasSearch.connected && !fileIds.length && !reviseStation;
+        const passages = useFolder ? await nasSearch.find(prompt, currentAbortController.signal) : [];
+        if (useFolder && !passages.length) {
+            bubbleTarget.textContent = 'No matching passage was found in the supported files searched.';
+            return;
+        }
+        nasSearch.showSources(bubbleTarget.parentElement, passages);
         const response = await fetch(`/api/conversations/${activeConversationId}/send/`, {
             method: 'POST',
             headers: {
@@ -495,13 +532,17 @@ async function sendMessage() {
             body: JSON.stringify({
                 prompt: prompt,
                 model_name: selectedModel,
-                file_ids: fileIds
+                file_ids: fileIds,
+                document_id: useFolder || useHostedNas ? null : selectedDraft,
+                search_nas: Boolean(useHostedNas),
+                nas_passages: passages.map(({name, line, location, excerpt}) => ({name, line, location, excerpt}))
             }),
             signal: currentAbortController.signal
         });
 
         if (!response.ok) {
-            throw new Error(`Server returned status ${response.status}`);
+            const detail = await response.json().catch(() => ({}));
+            throw new Error(detail.error || `Server returned status ${response.status}`);
         }
 
         const reader = response.body.getReader();
@@ -522,6 +563,9 @@ async function sendMessage() {
                 
                 try {
                     const payload = JSON.parse(trimmed.slice(6));
+                    if (payload.nas_sources) {
+                        nasSearch.showHostedSources(bubbleTarget.parentElement, payload.nas_sources);
+                    }
                     
                     if (payload.chunk) {
                         accumulatedText += payload.chunk;
@@ -550,6 +594,7 @@ async function sendMessage() {
                         bubbleTarget.parentElement.appendChild(updateCard);
                         if (typeof loadDocumentIntoStudio === 'function') {
                             loadDocumentIntoStudio(payload.doc_updated);
+                            addDocumentToSidebar(payload.doc_updated);
                         }
                     }
 
@@ -1706,6 +1751,8 @@ function switchModalDocType(docType, preserveDoc = false) {
 
     if (!preserveDoc) {
         currentGeneratedDocId = null;
+        document.getElementById('openPreviousVersion').hidden = true;
+        document.getElementById('restorePreviousVersion').hidden = true;
         isDocumentDirty = false;
         currentDocIsLocked = false;
         currentDocLockHint = '';
@@ -2525,7 +2572,7 @@ function updateRegenerateButtonLabel() {
     }
 }
 
-async function handleDocumentRegenerate() {
+async function handleDocumentRegenerate(restorePrevious = false) {
     if (!currentGeneratedDocId) {
         submitGenerateDocument();
         return;
@@ -2547,20 +2594,14 @@ async function handleDocumentRegenerate() {
                 'Content-Type': 'application/json',
                 'X-CSRFToken': getCsrfToken()
             },
-            body: JSON.stringify({ instruction })
+            body: JSON.stringify({ instruction, restore_previous: restorePrevious })
         });
 
         const data = await resp.json();
         if (resp.ok && data.status === 'ok') {
             const doc = data.document;
-            currentGeneratedDocId = doc.document_id;
+            loadDocumentIntoStudio(doc);
             isDocumentDirty = false;
-
-            const container = document.getElementById('docPreviewContainer');
-            if (container) {
-                container.innerHTML = renderDocumentPaperPreview(doc, collectCurrentFormFields());
-                attachPaperEditListeners();
-            }
 
             const metaEl = document.getElementById('docResultMeta');
             if (metaEl) {
@@ -2732,11 +2773,11 @@ function renderDocumentPaperPreview(doc, fields) {
                         <span>Switch to Military</span>
                     </button>
                 </div>
-                <div class="eoffice-dsc-header">DIGITALLY SIGNED CERTIFICATE (DSC)</div>
+                <div class="eoffice-dsc-header">SIGNATURE BLOCK</div>
                 ${activeSigAsset && activeSigAsset.url ? `<div style="text-align: center; margin: 4px 0;"><img src="${activeSigAsset.url}" style="height: 52px; max-width: 180px; object-fit: contain;" /></div>` : ""}
                 <table class="eoffice-dsc-table">
                     <tr>
-                        <td class="dsc-label">Signed by:</td>
+                        <td class="dsc-label">Prepared by:</td>
                         <td class="dsc-val"><strong>(<span id="docPaperSignName" contenteditable="true" spellcheck="false" class="paper-editable" title="Click to edit">${escapeHtml(fromName || 'Issuing Officer')}</span>)</strong></td>
                     </tr>
                     ${(fromRank || fromApp) ? `
@@ -2769,9 +2810,9 @@ function renderDocumentPaperPreview(doc, fields) {
                         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                         <span>Edit Signatory</span>
                     </button>
-                    <button type="button" class="sig-action-btn" onclick="togglePreviewSigStyle()" title="Switch to e-Office DSC Certificate format">
+                    <button type="button" class="sig-action-btn" onclick="togglePreviewSigStyle()" title="Switch to e-Office signature format">
                         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/></svg>
-                        <span>Switch to DSC Stamp</span>
+                        <span>Switch to e-Office sign-off</span>
                     </button>
                 </div>
 ${sigGraphicHtml}
@@ -3243,6 +3284,15 @@ function loadDocumentIntoStudio(doc) {
     currentDocIsLocked = Boolean(doc.is_locked);
     currentDocEncryptExport = Boolean(doc.encrypt_export);
     currentDocLockHint = doc.lock_hint || '';
+    const previous = document.getElementById('openPreviousVersion');
+    const restore = document.getElementById('restorePreviousVersion');
+    previous.hidden = restore.hidden = !doc.previous_version_id;
+    previous.onclick = event => handleArchiveDocumentClick(event, doc.previous_version_id, false);
+    restore.onclick = () => {
+        if (window.confirm('Save the previous content as a new version of this draft?')) {
+            handleDocumentRegenerate(true);
+        }
+    };
 
     if (!doc.is_locked) {
         activeSessionPasscode = '';

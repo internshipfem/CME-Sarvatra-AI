@@ -297,14 +297,14 @@ def add_military_signature_block(doc, from_name='', from_rank='', from_appointme
 
     if signature_style == 'eoffice':
         # Formal Government e-Office DSC Certificate frame
-        r_cert = p_r.add_run("[DIGITALLY SIGNED CERTIFICATE (DSC)]\n")
+        r_cert = p_r.add_run("[SIGNATURE BLOCK]\n")
         r_cert.font.name = FONT_NAME
         r_cert.font.size = Pt(8)
         r_cert.font.bold = True
         r_cert.font.color.rgb = RGBColor(15, 23, 42)
 
         signer_name = str(from_name).strip() or 'Issuing Officer'
-        r_sig = p_r.add_run(f"Signed by: ({signer_name})\n")
+        r_sig = p_r.add_run(f"Prepared by: ({signer_name})\n")
         r_sig.font.name = FONT_NAME
         r_sig.font.size = Pt(9.5)
         r_sig.font.bold = True
@@ -323,7 +323,7 @@ def add_military_signature_block(doc, from_name='', from_rank='', from_appointme
             r_for.font.name = FONT_NAME
             r_for.font.size = Pt(8.5)
 
-        r_tok = p_r.add_run(f"Date: {date_str or 'Today'} IST | Air-Gap PKI Verified")
+        r_tok = p_r.add_run(f"Date: {date_str or 'Today'} IST")
         r_tok.font.name = FONT_NAME
         r_tok.font.size = Pt(7.5)
         r_tok.font.italic = True
@@ -377,13 +377,13 @@ def add_authority_signature_block(doc, from_name='', designation='Issuing Author
         role_parts = [designation.strip()]
 
     if signature_style == 'eoffice':
-        r_cert = p.add_run("[DIGITALLY SIGNED CERTIFICATE (DSC)]\n")
+        r_cert = p.add_run("[SIGNATURE BLOCK]\n")
         r_cert.font.name = FONT_NAME
         r_cert.font.size = Pt(8.5)
         r_cert.font.bold = True
         r_cert.font.color.rgb = RGBColor(15, 23, 42)
 
-        r_name = p.add_run(f"Signed by: ({signer_name})\n")
+        r_name = p.add_run(f"Prepared by: ({signer_name})\n")
         r_name.font.name = FONT_NAME
         r_name.font.size = Pt(9.5)
         r_name.font.bold = True
@@ -404,7 +404,7 @@ def add_authority_signature_block(doc, from_name='', designation='Issuing Author
             r_auth.font.size = Pt(8.5)
             r_auth.font.color.rgb = COLOR_MUTED
 
-        r_tok = p.add_run(f"Date: {date_str or 'Today'} IST | Air-Gap PKI Verified")
+        r_tok = p.add_run(f"Date: {date_str or 'Today'} IST")
         r_tok.font.name = FONT_NAME
         r_tok.font.size = Pt(7.5)
         r_tok.font.italic = True

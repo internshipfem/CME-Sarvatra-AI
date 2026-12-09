@@ -65,6 +65,7 @@ def build_office_memo(fields, body_content):
         ('TO', to_val),
         ('FROM', f"{from_name} ({from_dept})"),
         ('REF NO', ref_no),
+        ('STATION', fields.get('station')),
         ('DATE', date_str),
         ('SUBJECT', subject),
     ]

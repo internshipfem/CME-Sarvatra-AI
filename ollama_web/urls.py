@@ -14,11 +14,6 @@ urlpatterns = [
     path('', include('chat.urls')),
 ]
 
-# Ensure media files (uploaded signatures, generated documents) are ALWAYS served in air-gapped node
-urlpatterns += [
-    re_path(r'^media/(?P<path>.*)$', serve, {'document_root': settings.MEDIA_ROOT}),
-]
-
 if settings.DEBUG:
     urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
 else:

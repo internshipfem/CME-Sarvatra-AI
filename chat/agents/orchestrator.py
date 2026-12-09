@@ -126,6 +126,7 @@ def create_document(user, session_data, model_name=None, conversation=None):
         fields['subject'] = clean_subject(fields['subject'])
 
     # Step 0: Resolve digital signature asset image
+    fields.pop('_signature_image_path', None)
     sig_asset_id = fields.get('_signature_asset_id')
     sig_asset = None
     if sig_asset_id and sig_asset_id != 'none':
@@ -192,6 +193,13 @@ def create_document(user, session_data, model_name=None, conversation=None):
 
 
 
+STATION_EDIT = re.compile(
+    r'\b(?:change|set|update)\s+(?:the\s+)?station\s+to\s+'
+    r'(?P<station>.+?)(?=\s+and\s+(?:keep|leave|change|set|update)\b|[.;]?$)',
+    re.IGNORECASE,
+)
+
+
 def _extract_parameter_updates(instruction, fields):
     """
     Detect parameter modifications from user revision prompt
@@ -199,6 +207,9 @@ def _extract_parameter_updates(instruction, fields):
     """
     updated = dict(fields)
     inst_lower = instruction.lower()
+    station_edit = STATION_EDIT.search(instruction)
+    if station_edit:
+        updated['station'] = station_edit.group('station').strip(' ,')
 
     # 1. Date update: e.g. "change date to 20 Nov 2026", "date 15/12/2026"
     date_match = re.search(
@@ -265,17 +276,29 @@ def _extract_parameter_updates(instruction, fields):
 
     return updated
 
-def revise_document(document_id, revision_instruction, user):
+def revise_document(document_id, revision_instruction, user, restore_previous=False):
     """Revise an existing document via user instruction, or retry fresh if instruction is empty."""
     original = GeneratedDocument.objects.get(id=document_id, user=user)
+    source = original.previous_version if restore_previous else original
     try:
-        original_fields = json.loads(original.fields_json) if original.fields_json else {}
+        original_fields = json.loads(source.fields_json) if source.fields_json else {}
     except Exception:
         original_fields = {}
 
     revision_instruction = (revision_instruction or '').strip()
 
-    if revision_instruction:
+    station_edit = STATION_EDIT.match(revision_instruction)
+    station_only = station_edit and re.fullmatch(
+        r'(?:\s+and\s+(?:keep|leave)\s+(?:the\s+)?(?:subject|date)'
+        r'(?:\s+and\s+(?:the\s+)?(?:subject|date))?(?:\s+unchanged)?)?[.!;]?',
+        revision_instruction[station_edit.end():], re.IGNORECASE,
+    )
+    if restore_previous:
+        result = {'content': source.generated_content, 'model': source.model_used, 'generation_time': 0}
+    elif station_only:
+        original_fields['station'] = station_edit.group('station').strip(' ,')
+        result = {'content': original.generated_content, 'model': original.model_used, 'generation_time': 0}
+    elif revision_instruction:
         # Dynamically update metadata parameters from user query (date, letterhead, subject, etc.)
         original_fields = _extract_parameter_updates(revision_instruction, original_fields)
         # LLM revision call applying user's modification instructions
@@ -308,6 +331,7 @@ def revise_document(document_id, revision_instruction, user):
         generation_time=result['generation_time'],
         file_size=len(docx_bytes),
         version=original.version + 1,
+        previous_version=original,
         is_locked=original.is_locked,
         pin_hash=original.pin_hash,
         lock_hint=original.lock_hint,
@@ -329,6 +353,7 @@ def revise_document(document_id, revision_instruction, user):
         'file_size': doc.format_size(),
         'filename': filename,
         'version': doc.version,
+        'previous_version_id': str(original.id),
         'is_locked': doc.is_locked,
         'lock_hint': doc.lock_hint,
         'encrypt_export': doc.encrypt_export,

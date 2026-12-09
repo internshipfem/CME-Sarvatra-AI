@@ -45,6 +45,11 @@ def _clean_subject(raw_subject):
     return s.upper() or 'OFFICIAL MATTER'
 
 
+def _station_row(fields):
+    station = _escape(fields.get('station'))
+    return f'<tr><td><strong>STATION:</strong></td><td>{station}</td></tr>' if station else ''
+
+
 def _build_digital_signature_box_html(from_name, from_rank, from_appointment, from_authority, date_str, dept='', signature_style='military', station='', signature_image_path=None):
     role_parts = [p.strip() for p in [from_rank, from_appointment] if p and p.strip()]
     role_line = ', '.join(role_parts)
@@ -73,15 +78,15 @@ def _build_digital_signature_box_html(from_name, from_rank, from_appointment, fr
         return f'''
         <div style="display: inline-block; border: 1px solid #475569; border-radius: 2px; padding: 6px 10px; background: #ffffff; text-align: left; min-width: 210px; font-family: monospace, sans-serif; font-size: 7.5pt; line-height: 1.35; color: #1e293b;">
             <div style="font-weight: bold; font-size: 7.5pt; color: #0f172a; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin-bottom: 4px; text-align: center;">
-                DIGITALLY SIGNED CERTIFICATE (DSC)
+                SIGNATURE BLOCK
             </div>
             {sig_img_html}
-            <div><strong>Signed by:</strong> {signer_line}</div>
+            <div><strong>Prepared by:</strong> {signer_line}</div>
             {f'<div><strong>Role:</strong> {role_line}</div>' if role_line else ''}
             {auth_line_html}
             <div><strong>Location:</strong> {station or "CME, Dapodi, Pune"}</div>
             <div><strong>Date:</strong> {date_str} IST</div>
-            <div style="color: #64748b; font-size: 6.8pt; border-top: 1px dashed #e2e8f0; margin-top: 3px; padding-top: 2px;">Digest: Air-Gap PKI // SHA-256 Verified</div>
+            <div style="color: #64748b; font-size: 6.8pt; border-top: 1px dashed #e2e8f0; margin-top: 3px; padding-top: 2px;">Prepared for review</div>
         </div>
         '''
 
@@ -222,6 +227,7 @@ def _build_office_memo_html(fields, body_content, classification):
         <tr><td style="width: 20%; padding: 3px 0; font-weight: bold;">TO:</td><td style="padding: 3px 0;">{to_val}</td></tr>
         <tr><td style="font-weight: bold; padding: 3px 0;">FROM:</td><td style="padding: 3px 0;">{from_name} ({from_dept})</td></tr>
         <tr><td style="font-weight: bold; padding: 3px 0;">REF NO:</td><td style="padding: 3px 0;">{ref_no}</td></tr>
+        {_station_row(fields)}
         <tr><td style="font-weight: bold; padding: 3px 0;">DATE:</td><td style="padding: 3px 0;">{date_str}</td></tr>
         <tr><td style="font-weight: bold; padding: 3px 0;">SUBJECT:</td><td style="padding: 3px 0; font-weight: bold;"><u>{subject}</u></td></tr>
     </table>
@@ -286,6 +292,7 @@ def _build_meeting_minutes_html(fields, body_content, classification):
     <table style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 9.5pt; margin-bottom: 12px; border-collapse: collapse;">
         <tr><td style="width: 25%; padding: 3px 0; font-weight: bold;">DATE &amp; TIME:</td><td style="padding: 3px 0;">{date_str}</td></tr>
         <tr><td style="font-weight: bold; padding: 3px 0;">VENUE:</td><td style="padding: 3px 0;">{venue}</td></tr>
+        {_station_row(fields)}
         <tr><td style="font-weight: bold; padding: 3px 0;">CHAIRPERSON:</td><td style="padding: 3px 0;">{chairperson}</td></tr>
         <tr><td style="font-weight: bold; padding: 3px 0; vertical-align: top;">ATTENDEES:</td><td style="padding: 3px 0;">{attendees}</td></tr>
     </table>
@@ -339,6 +346,7 @@ def _build_office_note_html(fields, body_content, classification):
 
     <table style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 9.5pt; margin-bottom: 12px; border-collapse: collapse;">
         <tr><td style="width: 25%; padding: 3px 0; font-weight: bold;">FILE / REF NO:</td><td style="padding: 3px 0;">{ref_no}</td></tr>
+        {_station_row(fields)}
         <tr><td style="font-weight: bold; padding: 3px 0;">DATE:</td><td style="padding: 3px 0;">{date_str}</td></tr>
         <tr><td style="font-weight: bold; padding: 3px 0;">SUBJECT:</td><td style="padding: 3px 0; font-weight: bold;"><u>{subject}</u></td></tr>
         {refs_row}
@@ -398,6 +406,7 @@ def _build_office_order_html(fields, body_content, classification):
 
     <table style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 9.5pt; margin-bottom: 12px; border-collapse: collapse;">
         <tr><td style="width: 25%; padding: 3px 0; font-weight: bold;">ORDER NO:</td><td style="padding: 3px 0;">{ref_no}</td></tr>
+        {_station_row(fields)}
         <tr><td style="font-weight: bold; padding: 3px 0;">DATE:</td><td style="padding: 3px 0;">{date_str}</td></tr>
         <tr><td style="font-weight: bold; padding: 3px 0;">SUBJECT:</td><td style="padding: 3px 0; font-weight: bold;"><u>{subject}</u></td></tr>
         <tr><td style="font-weight: bold; padding: 3px 0;">AUTHORITY:</td><td style="padding: 3px 0;">{authority}</td></tr>
@@ -453,6 +462,7 @@ def _build_technical_report_html(fields, body_content, classification):
 
     <table style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 9.5pt; margin-bottom: 12px; border-collapse: collapse;">
         <tr><td style="width: 25%; padding: 3px 0; font-weight: bold;">REPORT ID:</td><td style="padding: 3px 0;">{ref_no}</td></tr>
+        {_station_row(fields)}
         <tr><td style="font-weight: bold; padding: 3px 0;">DATE:</td><td style="padding: 3px 0;">{date_str}</td></tr>
         <tr><td style="font-weight: bold; padding: 3px 0;">AUTHOR:</td><td style="padding: 3px 0;">{author} ({author_dept})</td></tr>
     </table>

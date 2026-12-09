@@ -54,6 +54,7 @@ def build_office_note(fields, body_content):
     # 3. Metadata Rows
     metadata = [
         ('FILE / REF NO', ref_no),
+        ('STATION', fields.get('station')),
         ('DATE', date_str),
         ('SUBJECT', subject),
     ]
@@ -111,6 +112,7 @@ def build_office_order(fields, body_content):
     # 3. Metadata Rows
     metadata = [
         ('ORDER NO', ref_no),
+        ('STATION', fields.get('station')),
         ('DATE', date_str),
         ('SUBJECT', subject),
         ('AUTHORITY', authority),
@@ -196,6 +198,7 @@ def build_technical_report(fields, body_content):
     # 3. Metadata Rows
     metadata = [
         ('REPORT ID', ref_no),
+        ('STATION', fields.get('station')),
         ('DATE', date_str),
         ('AUTHOR', f"{author} ({author_dept})"),
     ]

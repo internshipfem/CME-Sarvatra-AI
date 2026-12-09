@@ -102,6 +102,9 @@ class OllamaClient:
                 'temperature': temperature
             }
         }
+        context_tokens = getattr(settings, 'OLLAMA_CONTEXT_TOKENS', 0)
+        if context_tokens > 0:
+            payload['options']['num_ctx'] = context_tokens
 
         start_time = time.time()
         try:

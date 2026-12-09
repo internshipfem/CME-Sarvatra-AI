@@ -400,6 +400,19 @@
         <!-- Chat Input Form & Attached Files Tray -->
         <div class="chat-input-wrapper">
             <div class="staged-files-bar" id="stagedFilesBar"></div>
+            {% if hosted_nas_available %}
+            <label><input type="checkbox" id="searchHostedNas"> Search CME shared folder</label>
+            {% endif %}
+            <div>
+                <button type="button" id="nasChoose">Search NAS folder</button>
+                <button type="button" id="nasDisconnect" hidden>Disconnect folder</button>
+                <span id="nasStatus" role="status"></span>
+            </div>
+            <dialog id="nasSource">
+                <form method="dialog"><button>Close source</button></form>
+                <strong id="nasSourceTitle"></strong>
+                <pre id="nasSourceText" style="white-space:pre-wrap"></pre>
+            </dialog>
 
             <form id="chatForm" onsubmit="event.preventDefault(); sendMessage();">
                 {% csrf_token %}
@@ -670,6 +683,8 @@
                         </div>
                         <div class="preview-status-right">
                             <span id="docResultMeta"></span>
+                            <button type="button" id="openPreviousVersion" hidden>Open previous version</button>
+                            <button type="button" id="restorePreviousVersion" hidden>Restore previous version</button>
                         </div>
                     </div>
 
@@ -991,8 +1006,8 @@
                         <label class="sig-format-card">
                             <input type="radio" name="profSigStyle" value="eoffice" {% if signature_style == 'eoffice' %}checked{% endif %} style="margin-top: 3px;" />
                             <div>
-                                <div style="font-size: 0.82rem; font-weight: 700; color: var(--text-primary);">e-Office DSC Stamp</div>
-                                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 3px; line-height: 1.35;">Formal Government DSC certificate frame with Air-Gap PKI token</div>
+                                <div style="font-size: 0.82rem; font-weight: 700; color: var(--text-primary);">e-Office signature block</div>
+                                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 3px; line-height: 1.35;">Formatted sign-off with name, role and date</div>
                             </div>
                         </label>
                     </div>
@@ -1097,8 +1112,8 @@
                         <label class="sig-format-card">
                             <input type="radio" name="quickSigStyle" value="eoffice" style="margin-top: 2px;" />
                             <div>
-                                <div style="font-size: 0.8rem; font-weight: 700; color: var(--text-primary);">e-Office DSC</div>
-                                <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Digital certificate block</div>
+                                <div style="font-size: 0.8rem; font-weight: 700; color: var(--text-primary);">e-Office signature block</div>
+                                <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Formatted sign-off</div>
                             </div>
                         </label>
                     </div>
@@ -1131,5 +1146,6 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{% static 'js/chat.js' %}?v=3.8.1"></script>
+<script src="{% static 'js/nas-search.js' %}?v=3.8.4"></script>
+<script src="{% static 'js/chat.js' %}?v=3.8.4"></script>
 {% endblock %}
