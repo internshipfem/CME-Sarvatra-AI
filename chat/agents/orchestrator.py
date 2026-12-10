@@ -26,6 +26,77 @@ from ..document_engine.docx_builder import build_document
 logger = logging.getLogger(__name__)
 
 
+PLACEHOLDER_TITLES = {
+    'untitled', 'untitled document', 'official matter', 'official document', 'no content',
+}
+
+
+def _clean_title_candidate(text, max_len=80):
+    if not text:
+        return ''
+    cleaned = re.sub(r'[#*_`]+', '', str(text)).strip()
+    cleaned = re.sub(r'\s+', ' ', cleaned).strip(' .:-–—"\'')
+    if not cleaned or cleaned.lower() in PLACEHOLDER_TITLES:
+        return ''
+    if len(cleaned) > max_len:
+        truncated = cleaned[:max_len].rsplit(' ', 1)[0].strip(' .:-–—')
+        return truncated or cleaned[:max_len]
+    return cleaned
+
+
+def suggest_document_title(doc_type, fields, generated_text=''):
+    """Derive a meaningful document title from fields or generated content."""
+    fields = fields or {}
+    for key in ('subject', 'meeting_title', 'title'):
+        cand = _clean_title_candidate(fields.get(key))
+        if cand:
+            return cand
+
+    type_label = DOCUMENT_TYPE_LABELS.get(doc_type, (doc_type or 'Document').replace('_', ' ').title())
+    generic_headings = {type_label.lower(), 'technical report', 'formal letter', 'office memorandum',
+                        'office memo', 'office note', 'office order', 'minutes of meeting', 'leave application'}
+
+    if generated_text:
+        for line in generated_text.splitlines():
+            stripped = re.sub(r'^[#>\-\*\s]+', '', line).strip()
+            if not stripped:
+                continue
+            m = re.match(r'^(?:\*\*)?(?:title|subject)\s*:\*?\*?\s*(.+)$', stripped, flags=re.IGNORECASE)
+            if m:
+                cand = _clean_title_candidate(m.group(1))
+                if cand and cand.lower() not in generic_headings:
+                    return cand
+
+        for line in generated_text.splitlines():
+            stripped = re.sub(r'^[#>\-\*\s]+', '', line).strip()
+            if not stripped:
+                continue
+            if re.match(r'^(?:\*\*)?(?:author|date|from|to|ref|reference)\s*:', stripped, flags=re.IGNORECASE):
+                continue
+            cand = _clean_title_candidate(stripped, max_len=70)
+            if cand and cand.lower() not in generic_headings:
+                return cand
+
+    ref_no = _clean_title_candidate(fields.get('reference_number'), max_len=30)
+    if ref_no:
+        return f"{type_label} ({ref_no})"
+    return f"{type_label} ({format_date_military()})"
+
+
+def suggest_document_filename(title='', doc_type='', fields=None, generated_content='', ext='pdf'):
+    """Build a filesystem-safe suggested filename with extension."""
+    fields = fields or {}
+    resolved = _clean_title_candidate(title, max_len=60)
+    if not resolved:
+        resolved = suggest_document_title(doc_type, fields, generated_content)
+    safe = re.sub(r'[^A-Za-z0-9_\-\s]+', '', resolved)
+    safe = re.sub(r'[\s]+', '_', safe).strip('_-.')[:55]
+    if not safe:
+        safe = re.sub(r'[^A-Za-z0-9_\-]+', '_', doc_type or 'Document').strip('_') or 'Document'
+    clean_ext = ext.lstrip('.').lower() or 'pdf'
+    return f"{safe}.{clean_ext}"
+
+
 def clean_subject(raw_subject):
     """Sanitize subject field by removing accidental copy-pasted 'Key Points:' or 'Subject:' labels."""
     if not raw_subject:
@@ -154,7 +225,7 @@ def create_document(user, session_data, model_name=None, conversation=None):
     docx_bytes = build_document(doc_type, fields, generated_text)
 
     # Step 3: Save to database
-    title = fields.get('subject') or fields.get('meeting_title') or fields.get('title') or 'Untitled Document'
+    title = suggest_document_title(doc_type, fields, generated_text)
     filename = f"{doc_type}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.docx"
 
     doc = GeneratedDocument.objects.create(
@@ -189,6 +260,7 @@ def create_document(user, session_data, model_name=None, conversation=None):
         'is_final': doc.is_final,
         'download_url': f"/api/documents/{doc.id}/download/",
         'pdf_download_url': f"/api/documents/{doc.id}/pdf/",
+        'suggested_pdf_filename': suggest_document_filename(title, doc_type, fields, generated_text, ext='pdf'),
     }
 
 
@@ -325,12 +397,13 @@ def revise_document(document_id, revision_instruction, user, restore_previous=Fa
     docx_bytes = build_document(original.document_type, original_fields, new_text)
 
     filename = f"{original.document_type}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_v{original.version + 1}.docx"
+    revised_title = suggest_document_title(original.document_type, original_fields, new_text)
 
     doc = GeneratedDocument.objects.create(
         user=user,
         conversation=original.conversation,
         document_type=original.document_type,
-        title=original_fields.get('subject') or original.title,
+        title=revised_title,
         fields_json=json.dumps(original_fields),
         generated_content=new_text,
         model_used=result['model'],
@@ -366,4 +439,5 @@ def revise_document(document_id, revision_instruction, user, restore_previous=Fa
         'is_final': doc.is_final,
         'download_url': f"/api/documents/{doc.id}/download/",
         'pdf_download_url': f"/api/documents/{doc.id}/pdf/",
+        'suggested_pdf_filename': suggest_document_filename(doc.title, doc.document_type, original_fields, new_text, ext='pdf'),
     }

@@ -232,3 +232,36 @@ class PdfExportAndPrintTests(TestCase):
         self.assertTrue(enc_reader.is_encrypted)
         self.assertGreater(enc_reader.decrypt('4321'), 0)
         self.assertIn('readiness reports', enc_reader.pages[0].extract_text())
+
+    def test_pdf_suggested_and_custom_filenames(self):
+        from .agents.orchestrator import suggest_document_title, suggest_document_filename
+
+        user = User.objects.create_user(username='pdf_namer')
+        self.client.force_login(user)
+
+        inferred_title = suggest_document_title(
+            'technical_report',
+            {'reference_number': 'CME/ENGI/2026/0001'},
+            '## Technical Report\n\n**Title:** Network Resilience in Hilly Terrain\n\n**Author:** Officer',
+        )
+        self.assertEqual(inferred_title, 'Network Resilience in Hilly Terrain')
+        self.assertEqual(
+            suggest_document_filename('Untitled Document', 'technical_report', {}, '## Technical Report\n\n**Title:** Network Resilience in Hilly Terrain'),
+            'Network_Resilience_in_Hilly_Terrain.pdf',
+        )
+
+        doc = GeneratedDocument.objects.create(
+            user=user,
+            document_type='technical_report',
+            title='Untitled Document',
+            fields_json=json.dumps({'reference_number': 'CME/ENGI/2026/0001'}),
+            generated_content='## Technical Report\n\n**Title:** Network Resilience in Hilly Terrain\n\n1. Body text.',
+            is_final=True,
+        )
+        resp = self.client.get(reverse('download_pdf_api', args=[doc.id]) + '?decrypted=1')
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn('filename="Network_Resilience_in_Hilly_Terrain.pdf"', resp['Content-Disposition'])
+
+        custom = self.client.get(reverse('download_pdf_api', args=[doc.id]) + '?decrypted=1&filename=../My Custom Brief.pdf')
+        self.assertEqual(custom.status_code, 200)
+        self.assertIn('filename="My_Custom_Brief.pdf"', custom['Content-Disposition'])

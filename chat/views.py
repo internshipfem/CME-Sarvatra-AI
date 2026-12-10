@@ -39,6 +39,8 @@ from .agents.orchestrator import (
     process_field_response,
     create_document,
     revise_document,
+    suggest_document_title,
+    suggest_document_filename,
 )
 
 
@@ -726,9 +728,9 @@ def update_document_text_api(request, document_id):
     if isinstance(incoming_fields, dict):
         fields.update({key: value for key, value in incoming_fields.items() if not key.startswith('_')})
         doc.fields_json = json.dumps(fields)
-        new_title = fields.get('subject') or fields.get('title') or fields.get('meeting_title')
-        if new_title:
-            doc.title = str(new_title)[:255]
+    new_title = suggest_document_title(doc.document_type, fields, content)
+    if new_title and (not doc.title or doc.title.strip().lower() in ('untitled', 'untitled document') or isinstance(incoming_fields, dict)):
+        doc.title = str(new_title)[:255]
 
     from chat.document_engine.docx_builder import build_document
     docx_bytes = build_document(doc.document_type, fields, content)
@@ -747,6 +749,7 @@ def update_document_text_api(request, document_id):
         'title': doc.title,
         'download_url': f"/api/documents/{doc.id}/download/",
         'pdf_download_url': f"/api/documents/{doc.id}/pdf/",
+        'suggested_pdf_filename': suggest_document_filename(doc.title, doc.document_type, fields, content, ext='pdf'),
     })
 
 
@@ -877,8 +880,25 @@ def download_pdf_api(request, document_id):
     except Exception as e:
         return JsonResponse({'error': f'PDF generation failed: {str(e)}'}, status=500)
 
-    clean_title = re.sub(r'[^A-Za-z0-9_\-\.]', '_', doc.title or doc.document_type)[:50]
-    filename = f"{clean_title}.pdf"
+    requested_name = (request.GET.get('filename') or '').strip()
+    if requested_name:
+        base_name = os.path.basename(requested_name)
+        base_stem = re.sub(r'\.pdf$', '', base_name, flags=re.IGNORECASE)
+        clean_title = re.sub(r'[^A-Za-z0-9_\-\.\s]+', '_', base_stem)
+        clean_title = re.sub(r'\s+', '_', clean_title).strip('._-')[:80]
+    else:
+        clean_title = ''
+
+    if clean_title:
+        filename = f"{clean_title}.pdf"
+    else:
+        filename = suggest_document_filename(
+            title=doc.title,
+            doc_type=doc.document_type,
+            fields=fields,
+            generated_content=doc.generated_content or '',
+            ext='pdf',
+        )
 
     response = HttpResponse(pdf_bytes, content_type='application/pdf')
     is_inline = request.GET.get('preview') in ('1', 'true') or request.GET.get('inline') in ('1', 'true')
@@ -1052,6 +1072,7 @@ def get_document_detail_api(request, document_id):
             'encrypt_export': doc.encrypt_export,
             'download_url': f"/api/documents/{doc.id}/download/",
             'pdf_download_url': f"/api/documents/{doc.id}/pdf/",
+            'suggested_pdf_filename': suggest_document_filename(doc.title, doc.document_type, fields, doc.generated_content or '', ext='pdf'),
         }
     })
 

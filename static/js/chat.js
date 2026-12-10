@@ -1461,6 +1461,9 @@ function escapeHtml(text) {
 let currentDocType = 'formal_letter';
 let currentDocSession = null;
 let currentGeneratedDocId = null;
+let currentGeneratedDocTitle = '';
+let currentGeneratedDocContent = '';
+let currentSuggestedPdfFilename = '';
 let currentDocIsLocked = false;
 let currentDocLockHint = '';
 let currentDocEncryptExport = false;
@@ -1779,6 +1782,9 @@ function switchModalDocType(docType, preserveDoc = false) {
 
     if (!preserveDoc) {
         currentGeneratedDocId = null;
+        currentGeneratedDocTitle = '';
+        currentGeneratedDocContent = '';
+        currentSuggestedPdfFilename = '';
         currentPreviewSigStyle = window.USER_SIG_STYLE || 'military';
         document.getElementById('openPreviousVersion').hidden = true;
         document.getElementById('restorePreviousVersion').hidden = true;
@@ -2279,6 +2285,9 @@ async function submitGenerateDocument() {
         if (resp.ok && data.status === 'ok') {
             const doc = data.document;
             currentGeneratedDocId = doc.document_id;
+            currentGeneratedDocTitle = doc.title || '';
+            currentGeneratedDocContent = doc.generated_content || '';
+            currentSuggestedPdfFilename = doc.suggested_pdf_filename || '';
 
             // Render live authentic A4 document in the studio preview
             const container = document.getElementById('docPreviewContainer');
@@ -2579,8 +2588,203 @@ async function handleDocumentDownload() {
     window.location.href = downloadUrl;
 }
 
+function _sanitizePdfFilename(rawName) {
+    let clean = String(rawName || '').trim();
+    clean = clean.replace(/\.pdf$/i, '');
+    clean = clean.replace(/[^A-Za-z0-9_\-\s]+/g, ' ').replace(/\s+/g, '_').replace(/^[_.-]+|[_.-]+$/g, '');
+    clean = clean.slice(0, 65).replace(/^[_.-]+|[_.-]+$/g, '');
+    if (!clean) clean = 'Military_Document';
+    return `${clean}.pdf`;
+}
+
+function getSuggestedPdfFilename() {
+    const placeholders = new Set(['untitled', 'untitled document', 'official matter', 'official document', 'no content']);
+    const cleanCand = (val) => {
+        const s = String(val || '').replace(/[#*_`]+/g, '').replace(/\s+/g, ' ').trim().replace(/^[.:\-\s]+|[.:\-\s]+$/g, '');
+        if (!s || placeholders.has(s.toLowerCase())) return '';
+        return s;
+    };
+
+    // 1. Live form inputs (Subject / Meeting Title / Title)
+    for (const id of ['doc_field_subject', 'doc_field_meeting_title', 'doc_field_title']) {
+        const val = cleanCand(document.getElementById(id)?.value);
+        if (val) return _sanitizePdfFilename(val);
+    }
+
+    // 2. Live paper preview subject or server-suggested filename
+    const paperSubj = cleanCand(document.getElementById('docPaperSubjectText')?.textContent || document.getElementById('docPaperSubj')?.textContent);
+    if (paperSubj) return _sanitizePdfFilename(paperSubj);
+
+    // 3. Extract Title/Subject or first meaningful line from rendered body or stored content
+    const bodyText = document.getElementById('docPaperBody')?.innerText || currentGeneratedDocContent || '';
+    const typeTitle = (DOC_DEFINITIONS[currentDocType]?.title || currentDocType || 'Document').toLowerCase();
+    for (const rawLine of bodyText.split(/\r?\n/)) {
+        const line = rawLine.replace(/^[#>\-*\s]+/, '').trim();
+        if (!line) continue;
+        const m = line.match(/^(?:\*\*)?(?:title|subject)\s*:\*?\*?\s*(.+)$/i);
+        if (m) {
+            const c = cleanCand(m[1]);
+            if (c && c.toLowerCase() !== typeTitle) return _sanitizePdfFilename(c);
+        }
+    }
+    for (const rawLine of bodyText.split(/\r?\n/)) {
+        const line = rawLine.replace(/^[#>\-*\s]+/, '').trim();
+        if (!line || /^(?:author|date|from|to|ref|reference)\s*:/i.test(line)) continue;
+        const c = cleanCand(line);
+        if (c && c.toLowerCase() !== typeTitle) return _sanitizePdfFilename(c);
+    }
+
+    // 4. Backend-provided title / filename
+    if (cleanCand(currentGeneratedDocTitle)) {
+        return _sanitizePdfFilename(currentGeneratedDocTitle);
+    }
+    if (currentSuggestedPdfFilename && !/^untitled/i.test(currentSuggestedPdfFilename)) {
+        return _sanitizePdfFilename(currentSuggestedPdfFilename);
+    }
+
+    // 5. Fallback to Doc Type + Ref No or Date
+    const defTitle = DOC_DEFINITIONS[currentDocType]?.title || 'Official_Document';
+    const refVal = (document.getElementById('formRefNo')?.value || '').trim();
+    return _sanitizePdfFilename(refVal ? `${defTitle}_${refVal}` : `${defTitle}_${new Date().toISOString().slice(0, 10)}`);
+}
+
+function _buildPdfApiUrl(filenameOverride = '', preview = false) {
+    let url = `/api/documents/${currentGeneratedDocId}/pdf/`;
+    const params = [];
+    if (preview) params.push('preview=1');
+    if (currentDocIsLocked && currentDocEncryptExport && activeSessionPasscode) {
+        params.push(`passcode=${encodeURIComponent(activeSessionPasscode)}`);
+    } else {
+        params.push('decrypted=1');
+    }
+    if (filenameOverride) {
+        params.push(`filename=${encodeURIComponent(filenameOverride)}`);
+    }
+    return `${url}?${params.join('&')}`;
+}
+
+async function _fetchPdfBlob(url) {
+    const resp = await fetch(url);
+    if (!resp.ok) {
+        let errMsg = `Export failed (HTTP ${resp.status})`;
+        try {
+            const errData = await resp.json();
+            if (errData && errData.error) errMsg = errData.error;
+        } catch (_) {}
+        throw new Error(errMsg);
+    }
+    const blob = await resp.blob();
+    const disp = resp.headers.get('Content-Disposition') || '';
+    const match = disp.match(/filename="?([^"]+)"?/i);
+    return { blob, serverFilename: match ? match[1] : '' };
+}
+
+function _triggerBrowserBlobDownload(blob, filename) {
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = _sanitizePdfFilename(filename);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+}
+
+function openPdfSaveAsModal(suggestedName) {
+    const modal = document.getElementById('pdfSaveAsModal');
+    const input = document.getElementById('pdfSaveAsFilename');
+    if (!modal || !input) return false;
+    input.value = _sanitizePdfFilename(suggestedName || getSuggestedPdfFilename());
+    modal.style.display = 'flex';
+    setTimeout(() => {
+        input.focus();
+        const dotIdx = input.value.lastIndexOf('.');
+        input.setSelectionRange(0, dotIdx > 0 ? dotIdx : input.value.length);
+    }, 30);
+    return true;
+}
+
+function closePdfSaveAsModal() {
+    const modal = document.getElementById('pdfSaveAsModal');
+    if (modal) modal.style.display = 'none';
+}
+window.closePdfSaveAsModal = closePdfSaveAsModal;
+
+async function confirmPdfSaveAs() {
+    const input = document.getElementById('pdfSaveAsFilename');
+    const chosenName = _sanitizePdfFilename(input ? input.value : getSuggestedPdfFilename());
+    const btn = document.getElementById('btnConfirmSavePdf');
+    if (btn) btn.disabled = true;
+
+    let fileHandle = null;
+    if (typeof window.showSaveFilePicker === 'function') {
+        try {
+            fileHandle = await window.showSaveFilePicker({
+                suggestedName: chosenName,
+                types: [{ description: 'PDF Document', accept: { 'application/pdf': ['.pdf'] } }]
+            });
+        } catch (pickerErr) {
+            if (pickerErr && pickerErr.name === 'AbortError') {
+                if (btn) btn.disabled = false;
+                return;
+            }
+            fileHandle = null;
+        }
+    }
+
+    try {
+        if (isDocumentDirty) {
+            await saveDocumentContentChanges();
+        }
+        const { blob, serverFilename } = await _fetchPdfBlob(_buildPdfApiUrl(chosenName, false));
+        if (fileHandle) {
+            const writable = await fileHandle.createWritable();
+            await writable.write(blob);
+            await writable.close();
+            if (typeof showToast === 'function') showToast('PDF saved successfully', 'success');
+        } else {
+            _triggerBrowserBlobDownload(blob, chosenName || serverFilename);
+        }
+        closePdfSaveAsModal();
+    } catch (err) {
+        const msg = 'PDF export error: ' + err.message;
+        typeof showToast === 'function' ? showToast(msg, 'error') : alert(msg);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+window.confirmPdfSaveAs = confirmPdfSaveAs;
+
 async function handleDocumentPdfDownload() {
-    // If not generated yet, auto-generate first!
+    if (currentGeneratedDocId && typeof window.showSaveFilePicker === 'function') {
+        const suggestedName = getSuggestedPdfFilename();
+        try {
+            const fileHandle = await window.showSaveFilePicker({
+                suggestedName,
+                types: [{ description: 'PDF Document', accept: { 'application/pdf': ['.pdf'] } }]
+            });
+            if (isDocumentDirty) {
+                await saveDocumentContentChanges();
+            }
+            const { blob } = await _fetchPdfBlob(_buildPdfApiUrl(fileHandle.name || suggestedName, false));
+            const writable = await fileHandle.createWritable();
+            await writable.write(blob);
+            await writable.close();
+            if (typeof showToast === 'function') showToast(`Saved ${fileHandle.name}`, 'success');
+            return;
+        } catch (err) {
+            if (err && err.name === 'AbortError') {
+                return;
+            }
+            if (!err || !['SecurityError', 'NotAllowedError', 'TypeError'].includes(err.name)) {
+                const msg = 'PDF export error: ' + err.message;
+                typeof showToast === 'function' ? showToast(msg, 'error') : alert(msg);
+                return;
+            }
+        }
+    }
+
+    // If not generated yet, auto-generate first, then let user confirm/save with suggested name
     if (!currentGeneratedDocId) {
         await submitGenerateDocument();
         if (!currentGeneratedDocId) {
@@ -2588,44 +2792,19 @@ async function handleDocumentPdfDownload() {
         }
     }
 
-    // Ensure any unsaved edits in the preview are synced before exporting
     if (isDocumentDirty) {
         await saveDocumentContentChanges();
     }
 
-    let downloadUrl = `/api/documents/${currentGeneratedDocId}/pdf/`;
-    if (currentDocIsLocked && currentDocEncryptExport && activeSessionPasscode) {
-        downloadUrl += `?passcode=${encodeURIComponent(activeSessionPasscode)}`;
-    } else {
-        downloadUrl += `?decrypted=1`;
-    }
-
-    try {
-        const resp = await fetch(downloadUrl);
-        if (!resp.ok) {
-            let errMsg = `Export failed (HTTP ${resp.status})`;
-            try {
-                const errData = await resp.json();
-                if (errData && errData.error) errMsg = errData.error;
-            } catch (_) {}
-            showToast ? showToast(errMsg, 'error') : alert(errMsg);
-            return;
+    const suggestedName = getSuggestedPdfFilename();
+    if (!openPdfSaveAsModal(suggestedName)) {
+        try {
+            const { blob, serverFilename } = await _fetchPdfBlob(_buildPdfApiUrl(suggestedName, false));
+            _triggerBrowserBlobDownload(blob, serverFilename || suggestedName);
+        } catch (err) {
+            const msg = 'PDF export error: ' + err.message;
+            typeof showToast === 'function' ? showToast(msg, 'error') : alert(msg);
         }
-        const blob = await resp.blob();
-        const disp = resp.headers.get('Content-Disposition') || '';
-        const match = disp.match(/filename="?([^"]+)"?/i);
-        const filename = match ? match[1] : 'document.pdf';
-        const blobUrl = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = blobUrl;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-    } catch (err) {
-        const msg = 'PDF export error: ' + err.message;
-        showToast ? showToast(msg, 'error') : alert(msg);
     }
 }
 
@@ -3352,6 +3531,9 @@ async function handleVerifyPinSubmit(targetAction) {
 
 function loadDocumentIntoStudio(doc) {
     currentGeneratedDocId = doc.document_id || doc.id;
+    currentGeneratedDocTitle = doc.title || '';
+    currentGeneratedDocContent = doc.generated_content || '';
+    currentSuggestedPdfFilename = doc.suggested_pdf_filename || '';
     currentDocIsLocked = Boolean(doc.is_locked);
     currentDocEncryptExport = Boolean(doc.encrypt_export);
     currentDocLockHint = doc.lock_hint || '';
@@ -4065,6 +4247,12 @@ document.addEventListener('keydown', function(e) {
 
     // 3. Escape -> Close highest active modal
     if (e.key === 'Escape') {
+        const saveAsModal = document.getElementById('pdfSaveAsModal');
+        if (saveAsModal && saveAsModal.style.display === 'flex') {
+            closePdfSaveAsModal();
+            return;
+        }
+
         const previewModal = document.getElementById('pdfPreviewModal');
         if (previewModal && previewModal.style.display === 'flex') {
             closePdfPreview();
