@@ -2600,7 +2600,33 @@ async function handleDocumentPdfDownload() {
         downloadUrl += `?decrypted=1`;
     }
 
-    window.location.href = downloadUrl;
+    try {
+        const resp = await fetch(downloadUrl);
+        if (!resp.ok) {
+            let errMsg = `Export failed (HTTP ${resp.status})`;
+            try {
+                const errData = await resp.json();
+                if (errData && errData.error) errMsg = errData.error;
+            } catch (_) {}
+            showToast ? showToast(errMsg, 'error') : alert(errMsg);
+            return;
+        }
+        const blob = await resp.blob();
+        const disp = resp.headers.get('Content-Disposition') || '';
+        const match = disp.match(/filename="?([^"]+)"?/i);
+        const filename = match ? match[1] : 'document.pdf';
+        const blobUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch (err) {
+        const msg = 'PDF export error: ' + err.message;
+        showToast ? showToast(msg, 'error') : alert(msg);
+    }
 }
 
 
@@ -3950,9 +3976,15 @@ function openActivePdfPreview() {
 
 function printPdfFrame() {
     const frame = document.getElementById('pdfPreviewFrame');
-    if (frame && frame.src) {
-        window.open(frame.src, '_blank');
-    }
+    if (!frame || !frame.src) return;
+    try {
+        if (frame.contentWindow) {
+            frame.contentWindow.focus();
+            frame.contentWindow.print();
+            return;
+        }
+    } catch (_) {}
+    window.open(frame.src, '_blank');
 }
 
 function openPdfInNewTab() {
@@ -3963,18 +3995,39 @@ function openPdfInNewTab() {
 }
 window.openPdfInNewTab = openPdfInNewTab;
 
-function handleStudioPrint() {
-    if (currentGeneratedDocId) {
-        const pdfUrl = `/api/documents/${currentGeneratedDocId}/pdf/?preview=1`;
-        const printWin = window.open(pdfUrl, '_blank');
-        if (printWin) {
-            printWin.focus();
-        } else {
-            openPdfPreview(pdfUrl);
-        }
+function _triggerPdfPrint(pdfUrl) {
+    const printWin = window.open(pdfUrl, '_blank');
+    if (printWin) {
+        printWin.focus();
+        try {
+            printWin.addEventListener('load', () => {
+                try { printWin.print(); } catch (_) {}
+            }, { once: true });
+        } catch (_) {}
     } else {
-        window.print();
+        openPdfPreview(pdfUrl);
     }
+}
+
+async function handleStudioPrint() {
+    if (!currentGeneratedDocId) {
+        await submitGenerateDocument();
+        if (!currentGeneratedDocId) {
+            return;
+        }
+    }
+
+    if (isDocumentDirty) {
+        await saveDocumentContentChanges();
+    }
+
+    let pdfUrl = `/api/documents/${currentGeneratedDocId}/pdf/?preview=1`;
+    if (currentDocIsLocked && currentDocEncryptExport && activeSessionPasscode) {
+        pdfUrl += `&passcode=${encodeURIComponent(activeSessionPasscode)}`;
+    } else {
+        pdfUrl += `&decrypted=1`;
+    }
+    _triggerPdfPrint(pdfUrl);
 }
 window.handleStudioPrint = handleStudioPrint;
 

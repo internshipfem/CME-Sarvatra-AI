@@ -865,9 +865,9 @@ def download_pdf_api(request, document_id):
             pass
 
     import re
-    from chat.document_engine.pdf_builder import build_pdf_document
 
     try:
+        from chat.document_engine.pdf_builder import build_pdf_document
         pdf_bytes = build_pdf_document(
             doc_type=doc.document_type,
             fields=fields,

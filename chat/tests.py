@@ -185,3 +185,50 @@ class PdfExtractionTests(TestCase):
         int_entry_ch = []
         cmap.parse_bfchar(b'0001 1f600', map_dict_ch, int_entry_ch)
         self.assertEqual(map_dict_ch['\x01'], '\U0001f600')
+
+
+class PdfExportAndPrintTests(TestCase):
+    def test_download_and_preview_pdf_endpoints(self):
+        import io
+        import PyPDF2
+
+        user = User.objects.create_user(username='pdf_exporter')
+        self.client.force_login(user)
+        fields = {
+            'subject': 'Annual Inspection Directive',
+            'from_name': 'Maj R Verma',
+            'from_rank': 'Major',
+            'from_appointment': 'Adjutant',
+            'date': '10 Dec 2026',
+            'classification': 'CONFIDENTIAL',
+        }
+        doc = GeneratedDocument.objects.create(
+            user=user,
+            document_type='formal_letter',
+            title=fields['subject'],
+            fields_json=json.dumps(fields),
+            generated_content='1. All wings shall submit readiness reports by 15 Dec 2026.',
+            is_final=True,
+        )
+
+        resp = self.client.get(reverse('download_pdf_api', args=[doc.id]) + '?decrypted=1')
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp['Content-Type'], 'application/pdf')
+        self.assertIn('attachment;', resp['Content-Disposition'])
+        reader = PyPDF2.PdfReader(io.BytesIO(resp.content))
+        text = '\n'.join(p.extract_text() for p in reader.pages)
+        self.assertIn('ANNUAL INSPECTION DIRECTIVE', text)
+        self.assertIn('readiness reports', text)
+        self.assertIn('CONFIDENTIAL', text)
+
+        preview = self.client.get(reverse('download_pdf_api', args=[doc.id]) + '?preview=1&decrypted=1')
+        self.assertEqual(preview.status_code, 200)
+        self.assertIn('inline;', preview['Content-Disposition'])
+
+        doc.set_lock_pin('4321', hint='test', encrypt_export=True)
+        enc_resp = self.client.get(reverse('download_pdf_api', args=[doc.id]) + '?passcode=4321')
+        self.assertEqual(enc_resp.status_code, 200)
+        enc_reader = PyPDF2.PdfReader(io.BytesIO(enc_resp.content))
+        self.assertTrue(enc_reader.is_encrypted)
+        self.assertGreater(enc_reader.decrypt('4321'), 0)
+        self.assertIn('readiness reports', enc_reader.pages[0].extract_text())
