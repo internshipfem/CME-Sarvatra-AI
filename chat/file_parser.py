@@ -1,28 +1,203 @@
 import os
 import io
 import re
+import binascii
 import logging
 import zipfile
 import xml.etree.ElementTree as ET
 
 logger = logging.getLogger(__name__)
 
-# Max characters of extracted text to include in prompt context (to avoid exceeding Ollama context)
+# Max characters of extracted text to include in prompt context
 MAX_EXTRACTED_CHARS = 40000
+_CMAP_PATCHED = False
+
+
+def _decode_cmap_hex(token):
+    """Decode a PDF ToUnicode hex token, including odd-length or non-BMP codepoints."""
+    val = int(token, 16)
+    if len(token) % 2 == 1 or (len(token) in (5, 6) and val > 0xFFFF):
+        if 0 <= val <= 0x10FFFF:
+            return chr(val)
+    padded = token if len(token) % 2 == 0 else b'0' + token
+    encoding = 'charmap' if len(padded) < 4 else 'utf-16-be'
+    return binascii.unhexlify(padded).decode(encoding, 'replace')
+
+
+def _decode_cmap_key(token, key_bytes):
+    padded = token if len(token) % 2 == 0 else b'0' + token
+    encoding = 'charmap' if key_bytes == 1 else 'utf-16-be'
+    return binascii.unhexlify(padded).decode(encoding, 'replace')
+
+
+def _ensure_pypdf2_cmap_compat():
+    """Guard PyPDF2._cmap against odd-length or non-BMP Unicode targets."""
+    global _CMAP_PATCHED
+    if _CMAP_PATCHED:
+        return
+    try:
+        import PyPDF2._cmap as cmap
+    except Exception:
+        return
+
+    orig_parse_bfrange = cmap.parse_bfrange
+    orig_parse_bfchar = cmap.parse_bfchar
+
+    def safe_parse_bfrange(l, map_dict, int_entry, multiline_rg):
+        try:
+            return orig_parse_bfrange(l, map_dict, int_entry, multiline_rg)
+        except (binascii.Error, UnicodeDecodeError, ValueError):
+            lst = [x for x in l.split(b' ') if x]
+            if not lst:
+                return None
+            nbi = max(len(lst[0]), len(lst[1])) if len(lst) >= 2 else len(lst[0])
+            key_bytes = max(1, (nbi + 1) // 2)
+            map_dict[-1] = key_bytes
+            fmt = b'%%0%dX' % (key_bytes * 2)
+            closure_found = False
+
+            if multiline_rg is not None:
+                a, b = multiline_rg
+                for sq in lst[1:]:
+                    if sq == b']':
+                        closure_found = True
+                        break
+                    try:
+                        map_dict[_decode_cmap_key(fmt % a, key_bytes)] = _decode_cmap_hex(sq)
+                        int_entry.append(a)
+                    except Exception:
+                        pass
+                    a += 1
+                return None if closure_found else (a, b)
+
+            if len(lst) >= 3:
+                a = int(lst[0], 16)
+                b = int(lst[1], 16)
+                if lst[2] == b'[':
+                    for sq in lst[3:]:
+                        if sq == b']':
+                            closure_found = True
+                            break
+                        try:
+                            map_dict[_decode_cmap_key(fmt % a, key_bytes)] = _decode_cmap_hex(sq)
+                            int_entry.append(a)
+                        except Exception:
+                            pass
+                        a += 1
+                    return None if closure_found else (a, b)
+
+                c = int(lst[2], 16)
+                while a <= b:
+                    try:
+                        map_dict[_decode_cmap_key(fmt % a, key_bytes)] = chr(c) if 0 <= c <= 0x10FFFF else ''
+                        int_entry.append(a)
+                    except Exception:
+                        pass
+                    a += 1
+                    c += 1
+            return None
+
+    def safe_parse_bfchar(l, map_dict, int_entry):
+        try:
+            return orig_parse_bfchar(l, map_dict, int_entry)
+        except (binascii.Error, UnicodeDecodeError, ValueError):
+            lst = [x for x in l.split(b' ') if x]
+            if not lst:
+                return
+            key_bytes = max(1, len(lst[0]) // 2)
+            map_dict[-1] = key_bytes
+            while len(lst) > 1:
+                try:
+                    map_to = '' if lst[1] == b'.' else _decode_cmap_hex(lst[1])
+                    map_dict[_decode_cmap_key(lst[0], key_bytes)] = map_to
+                    int_entry.append(int(lst[0], 16))
+                except Exception:
+                    pass
+                lst = lst[2:]
+
+    cmap.parse_bfrange = safe_parse_bfrange
+    cmap.parse_bfchar = safe_parse_bfchar
+    _CMAP_PATCHED = True
+
+
+def _extract_pdf_pages_pypdf2(source, max_pages=None):
+    import PyPDF2
+    _ensure_pypdf2_cmap_compat()
+
+    reader = PyPDF2.PdfReader(source)
+    if reader.is_encrypted:
+        decrypted = 0
+        try:
+            decrypted = reader.decrypt('')
+        except Exception:
+            decrypted = 0
+        if not decrypted:
+            raise ValueError('Password-protected PDF')
+
+    pages = []
+    limit = len(reader.pages) if max_pages is None else min(len(reader.pages), max_pages)
+    for index in range(limit):
+        page_text = ''
+        try:
+            page_text = reader.pages[index].extract_text() or ''
+        except Exception as e:
+            logger.debug(f"PyPDF2 page {index + 1} extraction error: {e}")
+        pages.append(page_text)
+    return pages
+
+
+def _extract_pdf_pages_fitz(source, is_bytes=False, max_pages=None):
+    import fitz
+    doc = fitz.open(stream=source, filetype='pdf') if is_bytes else fitz.open(source)
+    try:
+        if doc.needs_pass and not doc.authenticate(''):
+            raise ValueError('Password-protected PDF')
+        limit = len(doc) if max_pages is None else min(len(doc), max_pages)
+        return [(doc[index].get_text() or '') for index in range(limit)]
+    finally:
+        doc.close()
+
+
+def _extract_pdf_pages(source, is_bytes=False, max_pages=None):
+    """Extract per-page text using PyPDF2, falling back to PyMuPDF (fitz) when needed."""
+    pages = None
+    last_error = None
+    try:
+        reader_input = io.BytesIO(source) if is_bytes else source
+        pages = _extract_pdf_pages_pypdf2(reader_input, max_pages=max_pages)
+    except ValueError:
+        raise
+    except Exception as e:
+        last_error = e
+        logger.debug(f"PyPDF2 PDF extraction failed, attempting fallback: {e}")
+
+    if not pages or not any(p.strip() for p in pages):
+        try:
+            fitz_pages = _extract_pdf_pages_fitz(source, is_bytes=is_bytes, max_pages=max_pages)
+            if fitz_pages and any(p.strip() for p in fitz_pages):
+                return fitz_pages
+            if pages is None:
+                return fitz_pages
+        except ValueError:
+            raise
+        except ImportError:
+            if pages is None and last_error is not None:
+                raise last_error
+        except Exception as e:
+            if pages is None:
+                raise last_error or e
+
+    return pages or []
 
 
 def extract_search_sections(data, extension):
     """Extract bounded, addressable passages from a file read by the browser."""
     if extension == '.pdf':
-        from PyPDF2 import PdfReader
-
-        reader = PdfReader(io.BytesIO(data))
-        if reader.is_encrypted:
-            raise ValueError('Password-protected PDF')
+        pages = _extract_pdf_pages(data, is_bytes=True, max_pages=100)
         budget = MAX_EXTRACTED_CHARS
         sections = []
-        for index in range(min(len(reader.pages), 100)):
-            content = (reader.pages[index].extract_text() or '')[:budget]
+        for index, raw_text in enumerate(pages):
+            content = (raw_text or '')[:budget]
             if content.strip():
                 sections.append({'location': f'page {index + 1}', 'text': content})
                 budget -= len(content)
@@ -106,23 +281,12 @@ def extract_text_from_file(file_path, original_filename=None):
 
 def _extract_pdf(file_path, filename):
     try:
-        import PyPDF2
-        reader = PyPDF2.PdfReader(file_path)
-        if reader.is_encrypted:
-            try:
-                reader.decrypt('')
-            except Exception:
-                pass
-
-        pages_text = []
-        for idx, page in enumerate(reader.pages):
-            page_text = ""
-            try:
-                page_text = page.extract_text() or ""
-            except Exception:
-                pass
-            if page_text.strip():
-                pages_text.append(f"--- Page {idx + 1} ---\n{page_text.strip()}")
+        pages = _extract_pdf_pages(file_path, is_bytes=False)
+        pages_text = [
+            f"--- Page {idx + 1} ---\n{page_text.strip()}"
+            for idx, page_text in enumerate(pages)
+            if page_text and page_text.strip()
+        ]
 
         extracted = "\n\n".join(pages_text)
         if not extracted.strip():
@@ -133,6 +297,9 @@ def _extract_pdf(file_path, filename):
                 f"Please upload a document with digital selectable text (such as a Word .docx, .doc, .txt, or digital PDF with text).]"
             )
         return extracted
+    except ValueError as e:
+        logger.warning(f"PDF '{filename}' is encrypted or unreadable: {e}")
+        return f"[Notice: '{filename}' is password-protected and could not be read without unlocking.]"
     except Exception as e:
         logger.error(f"Error parsing PDF {filename}: {e}")
         return f"[Error reading PDF {filename}: {e}]"

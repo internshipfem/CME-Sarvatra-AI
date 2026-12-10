@@ -134,7 +134,7 @@ def chat_home(request, conversation_id=None):
         'authority': authority,
         'signature_style': signature_style,
         'signature_text': signature_text,
-        'ollama_healthy': ollama_client.check_health(),
+        'engine_healthy': ollama_client.check_health(),
         'hosted_nas_available': hosted_search.can_search(user),
         'recent_documents': recent_documents,
     }

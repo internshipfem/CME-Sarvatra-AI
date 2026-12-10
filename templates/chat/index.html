@@ -18,9 +18,9 @@
                         <span style="font-size: 0.68rem; color: var(--text-muted); font-weight: 500;">CME • Corps of Engineers</span>
                     </div>
                 </a>
-                <div class="status-indicator {% if ollama_healthy %}status-online{% else %}status-offline{% endif %}" id="ollamaStatusBadge">
+                <div class="status-indicator {% if engine_healthy %}status-online{% else %}status-offline{% endif %}" id="aiStatusBadge">
                     <span class="status-dot"></span>
-                    <span id="ollamaStatusText">{% if ollama_healthy %}Air-Gap Node{% else %}Offline{% endif %}</span>
+                    <span id="aiStatusText">{% if engine_healthy %}Air-Gap Node{% else %}Offline{% endif %}</span>
                 </div>
             </div>
 

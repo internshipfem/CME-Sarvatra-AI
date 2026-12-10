@@ -312,7 +312,7 @@ def generate_content(doc_type, fields, model_name=None):
     content = ''.join(full_response).strip()
 
     # If stream returned an error message, fall back to smart engine
-    if not content or content.startswith('[Error communicating with Ollama'):
+    if final_metrics.get('error') or not content or content.startswith('[Error communicating with '):
         logger.warning("Ollama call failed. Utilizing military drafting engine.")
         content = generate_fallback_paragraphs(doc_type, fields)
         model_name = f"{model_name} (military engine)"
@@ -371,7 +371,7 @@ def revise_content(original_content, revision_instruction, model_name=None):
     generation_time = time.time() - start_time
     content = ''.join(full_response).strip()
 
-    if not content or content.startswith('[Error communicating with Ollama'):
+    if final_metrics.get('error') or not content or content.startswith('[Error communicating with '):
         content = _apply_offline_revision(original_content, revision_instruction)
 
     logger.info(f"Revised content in {generation_time:.1f}s using {model_name}")

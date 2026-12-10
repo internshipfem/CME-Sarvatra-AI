@@ -159,7 +159,7 @@ class OllamaClient:
         except requests.exceptions.RequestException as e:
             total_wall_time = time.time() - start_time
             yield {
-                'chunk': f"\n\n[Error communicating with Ollama: {str(e)}]",
+                'chunk': f"\n\n[Error communicating with AI engine: {str(e)}]",
                 'done': True,
                 'metrics': {
                     'total_time': round(total_wall_time, 2),

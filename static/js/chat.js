@@ -88,7 +88,7 @@ function detectDocumentIntent(text) {
 }
 
 /**
- * Air-Gapped Ollama ChatGPT Client Application
+ * Sarvatra AI Client Application
  * 100% Self-Contained Offline JavaScript
  */
 
@@ -956,7 +956,7 @@ function setupEventHandlers() {
     // Refresh models button
     const btnRefreshModels = document.getElementById('btnRefreshModels');
     if (btnRefreshModels) {
-        btnRefreshModels.addEventListener('click', refreshOllamaModels);
+        btnRefreshModels.addEventListener('click', refreshModels);
     }
 
     // Global click listener: clicking outside cancels any active inline rename or delete confirmation
@@ -1291,7 +1291,7 @@ async function startNewConversation() {
 }
 window.startNewConversation = startNewConversation;
 
-async function refreshOllamaModels() {
+async function refreshModels() {
     const btn = document.getElementById('btnRefreshModels');
     if (btn) btn.style.transform = 'rotate(180deg)';
 
@@ -1320,8 +1320,8 @@ async function refreshOllamaModels() {
         }
 
         // Update status badge
-        const badge = document.getElementById('ollamaStatusBadge');
-        const text = document.getElementById('ollamaStatusText');
+        const badge = document.getElementById('aiStatusBadge');
+        const text = document.getElementById('aiStatusText');
         if (badge && text) {
             if (data.healthy) {
                 badge.className = 'status-indicator status-online';
@@ -2250,7 +2250,7 @@ async function submitGenerateDocument() {
     const saveStatus = document.getElementById('paperSaveStatus');
 
     if (btnSubmit) btnSubmit.disabled = true;
-    if (btnText) btnText.textContent = 'Generating with local Ollama...';
+    if (btnText) btnText.textContent = 'Generating with local AI...';
     if (saveStatus) saveStatus.textContent = 'Generating...';
 
     try {

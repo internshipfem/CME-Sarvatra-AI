@@ -89,3 +89,99 @@ class HostedNasTests(TestCase):
             self.assertEqual(b''.join(download.streaming_content), contents)
             user.groups.remove(readers)
             self.assertEqual(self.client.get(source['url']).status_code, 404)
+
+
+class UiBrandingTests(TestCase):
+    def test_rendered_pages_omit_ollama_branding(self):
+        user = User.objects.create_user(username='ui_viewer')
+        for url in [reverse('login'), reverse('register')]:
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 200)
+            self.assertNotIn('ollama', resp.content.decode('utf-8').lower())
+
+        self.client.force_login(user)
+        with patch('chat.views.ollama_client.get_installed_models', return_value=['llama3:latest']), \
+             patch('chat.views.ollama_client.check_health', return_value=True):
+            resp = self.client.get(reverse('chat_home'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn('ollama', resp.content.decode('utf-8').lower())
+
+    def test_stream_error_message_omits_ollama_and_triggers_fallback(self):
+        import requests
+        from .ollama_client import OllamaClient
+        from .agents.content_generator import generate_content
+
+        client = OllamaClient(base_url='http://127.0.0.1:11434')
+        with patch('chat.ollama_client.requests.post', side_effect=requests.exceptions.ConnectionError('refused')):
+            items = list(client.stream_chat('llama3:latest', [{'role': 'user', 'content': 'hi'}]))
+        self.assertEqual(len(items), 1)
+        self.assertNotIn('ollama', items[0]['chunk'].lower())
+        self.assertIn('AI engine', items[0]['chunk'])
+
+        with patch('chat.agents.content_generator.ollama_client.get_installed_models', return_value=['llama3:latest']), \
+             patch('chat.agents.content_generator.ollama_client.check_health', return_value=True), \
+             patch('chat.agents.content_generator.ollama_client.stream_chat', return_value=iter(items)):
+            result = generate_content('formal_letter', {'subject': 'Test Letter'})
+        self.assertIn('(military engine)', result['model'])
+        self.assertNotIn('Error communicating', result['content'])
+
+
+class PdfExtractionTests(TestCase):
+    @staticmethod
+    def _build_minimal_pdf(text):
+        stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode('latin-1')
+        objects = [
+            b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+            b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+            b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
+            b"4 0 obj << /Length %d >> stream\n%s\nendstream endobj\n" % (len(stream), stream),
+            b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+        ]
+        pdf = bytearray(b"%PDF-1.4\n")
+        offsets = []
+        for obj in objects:
+            offsets.append(len(pdf))
+            pdf.extend(obj)
+        xref_start = len(pdf)
+        pdf.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode('ascii'))
+        for off in offsets:
+            pdf.extend(f"{off:010d} 00000 n \n".encode('ascii'))
+        pdf.extend(
+            f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_start}\n%%EOF\n".encode('ascii')
+        )
+        return bytes(pdf)
+
+    def test_upload_and_search_extract_pdf_text(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from .file_parser import extract_search_sections
+
+        pdf_bytes = self._build_minimal_pdf('Operational PDF Read Check')
+        sections = extract_search_sections(pdf_bytes, '.pdf')
+        self.assertEqual(len(sections), 1)
+        self.assertIn('Operational PDF Read Check', sections[0]['text'])
+
+        user = User.objects.create_user(username='pdf_reader')
+        self.client.force_login(user)
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media):
+            upload = SimpleUploadedFile('brief.pdf', pdf_bytes, content_type='application/pdf')
+            resp = self.client.post(reverse('upload_file_api'), {'file': upload})
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertGreater(payload['char_count'], 0)
+        self.assertIn('Operational PDF Read Check', payload['preview'])
+
+    def test_cmap_compat_handles_non_bmp_odd_length_hex(self):
+        import PyPDF2._cmap as cmap
+        from .file_parser import _ensure_pypdf2_cmap_compat
+
+        _ensure_pypdf2_cmap_compat()
+        map_dict = {}
+        int_entry = []
+        cmap.parse_bfrange(b'01c2   01c3   1f39c', map_dict, int_entry, None)
+        self.assertEqual(map_dict['\u01c2'], '\U0001f39c')
+        self.assertEqual(map_dict['\u01c3'], '\U0001f39d')
+
+        map_dict_ch = {}
+        int_entry_ch = []
+        cmap.parse_bfchar(b'0001 1f600', map_dict_ch, int_entry_ch)
+        self.assertEqual(map_dict_ch['\x01'], '\U0001f600')
