@@ -6,3 +6,4 @@ PyMuPDF>=1.23.0
 Pillow>=10.0.0
 msoffcrypto-tool>=5.0.0
 waitress>=2.1.0
+pip install python-docx
