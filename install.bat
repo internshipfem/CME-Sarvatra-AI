@@ -67,10 +67,8 @@ echo =====================================================================
 echo                 INSTALLATION COMPLETED SUCCESSFULLY!
 echo =====================================================================
 echo.
-echo Default Superuser Credentials:
-echo   Username:     admin
-echo   Password:     admin
-echo   Employee ID:  EMP-001
+echo To create an administrator with your own password:
+echo   venv\Scripts\python manage.py createsuperuser
 echo.
 echo To start the application anytime, simply run:
 echo   run_app.bat

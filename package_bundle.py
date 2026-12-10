@@ -12,13 +12,17 @@ EXCLUDE_DIRS = {
     '.git',
     '.vscode',
     '.idea',
-    'staticfiles'
+    'staticfiles',
+    'media',
+    'backups',
 }
 
 EXCLUDE_FILES = {
     OUTPUT_ZIP,
     'db.sqlite3',
     'db.sqlite3-journal',
+    'db.sqlite3-wal',
+    'db.sqlite3-shm',
     '.gitignore'
 }
 
@@ -39,10 +43,6 @@ def should_exclude(rel_path):
 
     filename = parts[-1]
     if filename in EXCLUDE_FILES:
-        return True
-
-    # Exclude uploaded media files, keep empty media folder
-    if 'media/uploads' in rel_path.replace('\\', '/'):
         return True
 
     ext = os.path.splitext(filename)[1].lower()
