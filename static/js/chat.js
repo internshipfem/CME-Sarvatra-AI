@@ -160,9 +160,7 @@ function setupTextareaAutoresize() {
 // Initialize on DOM ready
 document.addEventListener('DOMContentLoaded', () => {
     loadSignatureAssets();
-    try {
-        localStorage.removeItem('sarvatra_sidebar_collapsed');
-    } catch (e) {}
+    initSidebarState();
     initMarkdownAndHighlighting();
     initExistingMessages();
     setupTextareaAutoresize();
@@ -481,15 +479,14 @@ async function sendMessage() {
         }
     }
 
-    // Update local header and sidebar title if it's currently a placeholder
-    const currentHeader = document.getElementById('currentChatTitle');
-    if (currentHeader && (currentHeader.textContent.trim() === 'New Chat' || currentHeader.textContent.trim() === 'New Conversation')) {
-        const newTitle = prompt.split('\n')[0].slice(0, 35) + (prompt.length > 35 ? '...' : '');
-        currentHeader.textContent = newTitle;
-        if (activeConversationId) {
-            const sideItem = document.getElementById(`chat-item-${activeConversationId}`);
-            if (sideItem) {
-                const titleSpan = sideItem.querySelector('.chat-item-title');
+    // Update sidebar title if it's currently a placeholder
+    if (activeConversationId) {
+        const sideItem = document.getElementById(`chat-item-${activeConversationId}`);
+        if (sideItem) {
+            const titleSpan = sideItem.querySelector('.chat-item-title');
+            const currentTitle = titleSpan ? titleSpan.textContent.trim() : '';
+            if (currentTitle === 'New Chat' || currentTitle === 'New Conversation') {
+                const newTitle = prompt.split('\n')[0].slice(0, 35) + (prompt.length > 35 ? '...' : '');
                 if (titleSpan) {
                     titleSpan.textContent = newTitle;
                     titleSpan.title = newTitle;
@@ -967,6 +964,54 @@ function setupEventHandlers() {
     });
 }
 
+function initSidebarState() {
+    try {
+        const collapsed = localStorage.getItem('sarvatra_sidebar_collapsed') === 'true';
+        setSidebarCollapsed(collapsed, false);
+        const savedTab = localStorage.getItem('sarvatra_sidebar_tab') || 'chats';
+        switchSidebarTab(savedTab, false);
+    } catch (e) {}
+}
+
+function setSidebarCollapsed(collapsed, persist = true) {
+    const layout = document.getElementById('appLayout');
+    if (!layout) return;
+    layout.classList.toggle('sidebar-collapsed', Boolean(collapsed));
+    if (persist) {
+        try {
+            localStorage.setItem('sarvatra_sidebar_collapsed', collapsed ? 'true' : 'false');
+        } catch (e) {}
+    }
+}
+
+function toggleSidebar() {
+    const layout = document.getElementById('appLayout');
+    if (!layout) return;
+    setSidebarCollapsed(!layout.classList.contains('sidebar-collapsed'));
+}
+window.toggleSidebar = toggleSidebar;
+
+function switchSidebarTab(tabName, persist = true) {
+    const target = tabName === 'documents' ? 'documents' : 'chats';
+    const tabBtns = document.querySelectorAll('.sidebar-tab-btn');
+    const tabPanels = document.querySelectorAll('.sidebar-tab-panel');
+    tabBtns.forEach((btn) => {
+        const isActive = btn.getAttribute('data-tab') === target;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    });
+    tabPanels.forEach((panel) => {
+        const isActive = panel.getAttribute('data-tab-panel') === target;
+        panel.classList.toggle('active', isActive);
+    });
+    if (persist) {
+        try {
+            localStorage.setItem('sarvatra_sidebar_tab', target);
+        } catch (e) {}
+    }
+}
+window.switchSidebarTab = switchSidebarTab;
+
 function handleChatItemClick(event, url) {
     // If clicking on an input or inline action button, do not navigate
     if (event.target.closest('.chat-item-inline-edit') || event.target.closest('.chat-item-delete-confirm') || event.target.closest('.chat-item-actions')) {
@@ -986,10 +1031,14 @@ function cancelAllInlineActions() {
         const id = item.id.replace('chat-item-', '');
         cancelInlineRename(null, id);
     });
-    // Restore any inline delete confirmations
+    // Restore any inline delete confirmations for chats and documents
     document.querySelectorAll('.chat-item.inline-deleting').forEach(item => {
         const id = item.id.replace('chat-item-', '');
         cancelInlineDelete(null, id);
+    });
+    document.querySelectorAll('.doc-sidebar-item.inline-deleting').forEach(item => {
+        const id = item.getAttribute('data-doc-id') || item.id.replace('doc-item-', '');
+        cancelInlineDocDelete(null, id);
     });
 }
 
@@ -1223,6 +1272,121 @@ function renderNormalChatItem(item, id, title) {
         </div>
     `;
 }
+
+/* --- Document Sidebar Click & Inline Delete --- */
+
+function handleDocItemClick(event, docId, isLocked) {
+    if (event.target.closest('.doc-item-actions') || event.target.closest('.chat-item-delete-confirm')) {
+        return;
+    }
+    const item = event.currentTarget;
+    if (item && item.classList.contains('inline-deleting')) {
+        return;
+    }
+    handleArchiveDocumentClick(event, docId, isLocked);
+}
+window.handleDocItemClick = handleDocItemClick;
+
+function startInlineDocDelete(event, id) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    cancelAllInlineActions();
+
+    const item = document.getElementById(`doc-item-${id}`) || document.querySelector(`.doc-sidebar-item[data-doc-id="${id}"]`);
+    if (!item) return;
+
+    item.classList.add('inline-deleting');
+    const actionsArea = item.querySelector('.doc-item-actions');
+    if (actionsArea) {
+        actionsArea.innerHTML = `
+            <div class="chat-item-delete-confirm" onclick="event.stopPropagation()">
+                <span class="delete-confirm-label">Delete?</span>
+                <button type="button" class="btn-inline-action btn-inline-delete" title="Confirm Delete" onclick="confirmInlineDocDelete(event, '${id}')">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                </button>
+                <button type="button" class="btn-inline-action btn-inline-cancel" title="Cancel" onclick="cancelInlineDocDelete(event, '${id}')">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+        `;
+    }
+}
+window.startInlineDocDelete = startInlineDocDelete;
+
+async function confirmInlineDocDelete(event, id) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const item = document.getElementById(`doc-item-${id}`) || document.querySelector(`.doc-sidebar-item[data-doc-id="${id}"]`);
+
+    try {
+        const res = await fetch(`/api/documents/${id}/delete/`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': getCsrfToken()
+            }
+        });
+
+        if (res.ok) {
+            if (item) item.remove();
+            if (currentGeneratedDocId === id) {
+                currentGeneratedDocId = null;
+                currentGeneratedDocTitle = '';
+            }
+            const list = document.getElementById('sidebarDocList');
+            const badge = document.getElementById('docCountBadge');
+            const remaining = list ? list.querySelectorAll('.doc-sidebar-item').length : 0;
+            if (badge) badge.textContent = remaining;
+            if (list && remaining === 0) {
+                const notice = document.createElement('div');
+                notice.className = 'no-docs-notice';
+                notice.style.cssText = 'padding: 16px 12px; color: var(--text-muted); font-size: 0.85rem; text-align: center;';
+                notice.textContent = 'No documents created yet.';
+                list.appendChild(notice);
+            }
+        } else {
+            const errData = await res.json().catch(() => ({}));
+            alert('Delete failed: ' + (errData.error || errData.message || res.statusText));
+            cancelInlineDocDelete(event, id);
+        }
+    } catch (e) {
+        alert('Delete failed: ' + e);
+        cancelInlineDocDelete(event, id);
+    }
+}
+window.confirmInlineDocDelete = confirmInlineDocDelete;
+
+function cancelInlineDocDelete(event, id) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const item = document.getElementById(`doc-item-${id}`) || document.querySelector(`.doc-sidebar-item[data-doc-id="${id}"]`);
+    if (!item) return;
+
+    item.classList.remove('inline-deleting');
+    const actionsArea = item.querySelector('.doc-item-actions');
+    if (actionsArea) {
+        actionsArea.innerHTML = `
+            <button type="button" class="btn-icon-sm delete delete-doc-btn" data-id="${id}" title="Delete document" onclick="startInlineDocDelete(event, '${id}')">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                </svg>
+            </button>
+        `;
+    }
+}
+window.cancelInlineDocDelete = cancelInlineDocDelete;
 
 async function startNewConversation() {
     if (isGenerating) {
@@ -3135,13 +3299,13 @@ function addDocumentToSidebar(doc) {
         return;
     }
 
-    const item = document.createElement('a');
-    item.href = '#';
+    const item = document.createElement('div');
+    item.id = `doc-item-${docId}`;
     item.className = `doc-sidebar-item ${doc.is_locked ? 'is-locked' : ''}`;
     item.setAttribute('data-doc-id', docId);
     item.setAttribute('data-locked', doc.is_locked ? 'true' : 'false');
     item.title = doc.is_locked ? `🔒 Locked Document: ${doc.title}` : `Click to preview ${doc.title}`;
-    item.onclick = (e) => handleArchiveDocumentClick(e, docId, Boolean(doc.is_locked));
+    item.onclick = (e) => handleDocItemClick(e, docId, Boolean(doc.is_locked));
 
     const lockBadge = doc.is_locked ? '<span class="sidebar-lock-badge">🔒</span>' : '';
     item.innerHTML = `
@@ -3163,11 +3327,19 @@ function addDocumentToSidebar(doc) {
             <span class="doc-item-title">${escapeHtml(doc.title)} ${lockBadge}</span>
             <span class="doc-item-meta">${doc.file_size} • v${doc.version || 1}${doc.is_locked ? ' • Locked' : ''}</span>
         </div>
+        <div class="doc-item-actions">
+            <button type="button" class="btn-icon-sm delete delete-doc-btn" data-id="${docId}" title="Delete document" onclick="startInlineDocDelete(event, '${docId}')">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                </svg>
+            </button>
+        </div>
     `;
 
     // Remove "No documents yet" notice if present
-    const emptyNotice = list.querySelector('div');
-    if (emptyNotice && emptyNotice.textContent.includes('No documents')) {
+    const emptyNotice = list.querySelector('.no-docs-notice');
+    if (emptyNotice) {
         emptyNotice.remove();
     }
 
@@ -3176,8 +3348,7 @@ function addDocumentToSidebar(doc) {
     // Update count badge
     const badge = document.getElementById('docCountBadge');
     if (badge) {
-        const current = parseInt(badge.textContent || '0', 10);
-        badge.textContent = current + 1;
+        badge.textContent = list.querySelectorAll('.doc-sidebar-item').length;
     }
 }
 
@@ -3337,7 +3508,7 @@ async function handleApplyDocumentLock() {
                     sidebarItem.classList.add('is-locked');
                     sidebarItem.setAttribute('data-locked', 'true');
                     sidebarItem.title = `🔒 Locked Document: ${sidebarItem.querySelector('.doc-item-title')?.textContent?.trim() || 'document'}`;
-                    sidebarItem.onclick = (e) => handleArchiveDocumentClick(e, currentGeneratedDocId, true);
+                    sidebarItem.onclick = (e) => handleDocItemClick(e, currentGeneratedDocId, true);
                     const titleEl = sidebarItem.querySelector('.doc-item-title');
                     if (titleEl && !titleEl.innerHTML.includes('sidebar-lock-badge')) {
                         titleEl.innerHTML += ' <span class="sidebar-lock-badge">🔒</span>';
@@ -3399,7 +3570,7 @@ async function handleRemoveDocumentLock() {
                 sidebarItem.classList.remove('is-locked');
                 sidebarItem.setAttribute('data-locked', 'false');
                 sidebarItem.title = `Click to preview ${sidebarItem.querySelector('.doc-item-title')?.textContent?.trim() || 'document'}`;
-                sidebarItem.onclick = (e) => handleArchiveDocumentClick(e, currentGeneratedDocId, false);
+                sidebarItem.onclick = (e) => handleDocItemClick(e, currentGeneratedDocId, false);
                 const badge = sidebarItem.querySelector('.sidebar-lock-badge');
                 if (badge) badge.remove();
                 const iconSvg = sidebarItem.querySelector('.doc-item-icon');

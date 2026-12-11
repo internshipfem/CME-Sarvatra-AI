@@ -27,6 +27,7 @@ urlpatterns = [
     path('api/documents/<uuid:document_id>/detail/', views.get_document_detail_api, name='get_document_detail_api'),
     path('api/documents/<uuid:document_id>/download/', views.download_document_api, name='download_document_api'),
     path('api/documents/<uuid:document_id>/pdf/', views.download_pdf_api, name='download_pdf_api'),
+    path('api/documents/<uuid:document_id>/delete/', views.delete_document_api, name='delete_document_api'),
     
     # Signatures & Profile APIs
     path('api/signatures/', views.list_signatures_api, name='list_signatures_api'),

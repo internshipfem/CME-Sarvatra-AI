@@ -265,3 +265,66 @@ class PdfExportAndPrintTests(TestCase):
         custom = self.client.get(reverse('download_pdf_api', args=[doc.id]) + '?decrypted=1&filename=../My Custom Brief.pdf')
         self.assertEqual(custom.status_code, 200)
         self.assertIn('filename="My_Custom_Brief.pdf"', custom['Content-Disposition'])
+
+
+class SidebarAndDocumentDeleteTests(TestCase):
+    def test_sidebar_tabs_collapse_and_removed_labels(self):
+        user = User.objects.create_user(username='sidebar_user')
+        self.client.force_login(user)
+        docs = [
+            GeneratedDocument.objects.create(
+                user=user,
+                document_type='formal_letter',
+                title=f'Document Item {i:02d}',
+                generated_content='Body text.',
+            )
+            for i in range(12)
+        ]
+
+        with patch('chat.views.ollama_client.get_installed_models', return_value=['llama3:latest']), \
+             patch('chat.views.ollama_client.check_health', return_value=True):
+            resp = self.client.get(reverse('chat_home'))
+
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+        self.assertNotIn('Air-Gap Node', html)
+        self.assertNotIn('currentChatTitle', html)
+        self.assertNotIn('>New Chat<', html)
+        self.assertIn('id="btnCollapseSidebar"', html)
+        self.assertIn('id="btnExpandSidebar"', html)
+        self.assertIn('id="tabBtnChats"', html)
+        self.assertIn('id="tabBtnDocs"', html)
+        self.assertIn('id="documentsNav"', html)
+        for doc in docs:
+            self.assertIn(doc.title, html)
+            self.assertIn(f"startInlineDocDelete(event, '{doc.id}')", html)
+
+    def test_delete_document_api_owner_and_isolation(self):
+        from django.core.files.base import ContentFile
+
+        owner = User.objects.create_user(username='doc_owner')
+        other = User.objects.create_user(username='doc_other')
+
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media):
+            doc = GeneratedDocument.objects.create(
+                user=owner,
+                document_type='office_memo',
+                title='Disposable Draft',
+                generated_content='Test content.',
+            )
+            doc.file.save('disposable.docx', ContentFile(b'PK\x03\x04dummy'), save=True)
+            saved_path = Path(doc.file.path)
+            self.assertTrue(saved_path.exists())
+
+            self.client.force_login(other)
+            forbidden_resp = self.client.post(reverse('delete_document_api', args=[doc.id]))
+            self.assertEqual(forbidden_resp.status_code, 404)
+            self.assertTrue(GeneratedDocument.objects.filter(pk=doc.id).exists())
+            self.assertTrue(saved_path.exists())
+
+            self.client.force_login(owner)
+            ok_resp = self.client.post(reverse('delete_document_api', args=[doc.id]))
+            self.assertEqual(ok_resp.status_code, 200)
+            self.assertEqual(ok_resp.json()['status'], 'ok')
+            self.assertFalse(GeneratedDocument.objects.filter(pk=doc.id).exists())
+            self.assertFalse(saved_path.exists())
