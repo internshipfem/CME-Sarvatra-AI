@@ -44,6 +44,7 @@ REQUIRED_FIELDS = {
         'to_date': {'label': 'To Date', 'prompt': 'To which date? (DD MMM YYYY)'},
         'key_points': {'label': 'Reason for Leave', 'prompt': 'State the reason for proceeding on leave.'},
     },
+    'weekly_report': {},
 }
 
 # Optional fields per document type
@@ -72,6 +73,18 @@ OPTIONAL_FIELDS = {
     'leave_application': {
         'station_address': {'label': 'Station / Contact Address During Leave', 'prompt': 'Address or contact during leave? (or skip)'},
         'relieving_officer': {'label': 'Relieving / Handover Officer', 'prompt': 'Name of relieving officer? (or skip)'},
+    },
+    'weekly_report': {
+        'report_category': {'label': 'Primary Focus / Category', 'prompt': 'Select focus area (or leave General Weekly Update)'},
+        'reporting_period': {'label': 'Reporting Period', 'prompt': 'Select period (Current Week / Previous Week / Custom)'},
+        'from_date': {'label': 'Period From', 'prompt': 'Start date (DD MMM YYYY, optional)'},
+        'to_date': {'label': 'Period To', 'prompt': 'End date (DD MMM YYYY, optional)'},
+        'to_name': {'label': 'Addressee HQ', 'prompt': 'HQ / Commander addressee (default: HQ FE&M)'},
+        'unit_code': {'label': 'Unit / Wing Code', 'prompt': 'Unit / Cell label (e.g. SCRI, FCE)'},
+        'key_points': {'label': 'Weekly Updates & Activities', 'prompt': 'Visits, IR&D projects, trials, VCs, internships (optional)'},
+        'closing_note': {'label': 'Closing Remark', 'prompt': 'Closing line (optional)'},
+        'tele': {'label': 'Tele / Intercom', 'prompt': 'Tele number (optional)'},
+        'subject': {'label': 'Custom Heading Override', 'prompt': 'Optional custom title'},
     },
 }
 
@@ -116,12 +129,22 @@ def extract_fields_from_message(message, doc_type):
         if len(val) > 2:
             fields['subject'] = val
 
+    if doc_type == 'weekly_report':
+        range_match = re.search(
+            r'\bfrom\s+([0-9]{1,2}\s+[A-Za-z]{3,9}(?:\s+[0-9]{2,4})?)\s+to\s+([0-9]{1,2}\s+[A-Za-z]{3,9}(?:\s+[0-9]{2,4})?)\b',
+            message, re.IGNORECASE
+        )
+        if range_match:
+            fields['from_date'] = range_match.group(1).strip().title()
+            fields['to_date'] = range_match.group(2).strip().title()
+
     return fields
 
 
 def auto_fill_sender(user):
     """Pull sender details from logged-in user's profile. No LLM."""
-    profile = getattr(user, 'profile', None)
+    from ..models import UserProfile
+    profile = UserProfile.objects.filter(user=user).first()
     full_name = f"{user.first_name} {user.last_name}".strip()
     return {
         'from_name': full_name or user.username,
@@ -132,6 +155,10 @@ def auto_fill_sender(user):
         'from_authority': profile.authority if profile else '',
         'signature_style': profile.signature_style if profile else 'military',
         'signature_text': profile.signature_text if profile else '',
+        'default_letterhead': profile.default_letterhead if profile and profile.default_letterhead else 'hq_cme',
+        'default_unit_code': profile.default_unit_code if profile else '',
+        'default_weekly_to': profile.default_weekly_to if profile and profile.default_weekly_to else 'HQ FE&M',
+        'default_tele': profile.default_tele if profile else '',
     }
 
 

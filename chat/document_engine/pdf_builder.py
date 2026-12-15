@@ -567,6 +567,101 @@ def _build_leave_application_html(fields, body_content, classification):
     </div>
     """
 
+def _build_weekly_report_html(fields, body_content, classification):
+    from .presets import LETTERHEAD_PRESETS, build_weekly_heading, resolve_unit_code
+    from .body_parser import parse_weekly_paragraphs
+
+    preset_key = str(fields.get('letterhead_preset') or '').strip()
+    preset = LETTERHEAD_PRESETS.get(preset_key, {})
+
+    org_name = _escape(fields.get('organization') or preset.get('org') or 'COLLEGE OF MILITARY ENGINEERING').upper()
+    sub_header = _escape(fields.get('sub_header') or preset.get('sub') or 'Dapodi, Pune – 411031 | Corps of Engineers')
+    tele = _escape(fields.get('tele') or preset.get('tele') or '020-27146000/2204')
+    ref_no = _escape(fields.get('reference_number') or '007/SCRI/RR/001/EM')
+    date_raw = _clean_str(fields.get('date'))
+    date_display = _escape(f"dt {date_raw}" if date_raw and not date_raw.lower().startswith('dt') else date_raw)
+    to_name = _escape(fields.get('to_name') or fields.get('to') or 'HQ FE&M')
+    from_name = _escape(fields.get('from_name') or '')
+    from_rank = _escape(fields.get('from_rank') or '')
+    from_appointment = _escape(fields.get('from_appointment') or '')
+    from_authority = _escape(fields.get('from_authority') or '')
+    from_dept = _escape(fields.get('from_department') or preset.get('dept') or 'Combat Engineering Wing')
+    station = _escape(fields.get('station') or 'CME, Pune – 411031')
+    signature_style = fields.get('signature_style', 'military')
+    sig_img_path = fields.get('_signature_image_path')
+    heading = _escape(build_weekly_heading(fields))
+
+    parsed = parse_weekly_paragraphs(body_content)
+    if not parsed:
+        unit = resolve_unit_code(fields)
+        parsed = parse_weekly_paragraphs(
+            f"1. Weekly update of {unit} given in succeeding paras.\n"
+            f"2. For your info & necessary action pl."
+        )
+
+    para_html_parts = []
+    for item in parsed:
+        indent_px = 0
+        if item['depth'] == 1:
+            indent_px = 32
+        elif item['depth'] >= 2:
+            indent_px = 54
+        style_attr = f'margin-left: {indent_px}px; text-align: justify; margin-bottom: 9px;'
+        prefix = ''
+        if item['num']:
+            num_esc = _escape(item['num'])
+            if item['leadin'] and not item['rest']:
+                prefix = f'<strong>{num_esc}</strong>&nbsp;&nbsp;&nbsp;'
+            else:
+                prefix = f'{num_esc}&nbsp;&nbsp;&nbsp;'
+        elif item['is_bullet']:
+            prefix = '&bull;&nbsp;'
+        lead_html = f'<strong>{_escape(item["leadin"])}</strong>' if item['leadin'] else ''
+        space_sep = ' ' if (item['leadin'] and item['rest']) else ''
+        rest_html = _escape(item['rest']) if item['rest'] else ''
+        para_html_parts.append(f'<p style="{style_attr}">{prefix}{lead_html}{space_sep}{rest_html}</p>')
+
+    body_html = '\n'.join(para_html_parts)
+
+    return f"""
+    <div style="font-family: Arial, Helvetica, sans-serif; text-align: center; margin-top: 6px;">
+        <h1 style="font-size: 15pt; font-weight: bold; margin: 0; color: #0f172a; letter-spacing: 0.5px;">{org_name}</h1>
+        <p style="font-size: 9pt; font-style: italic; color: #475569; margin: 2px 0 6px 0;">{sub_header}</p>
+        <hr style="border: none; border-top: 1.5px solid #0f172a; margin: 6px 0 14px 0;" />
+    </div>
+
+    <table style="width: 100%; font-family: Arial, Helvetica, sans-serif; font-size: 9.5pt; margin-bottom: 12px; border-collapse: collapse;">
+        <tr>
+            <td style="width: 50%; vertical-align: top; line-height: 1.45;">
+                <div>Tele: {tele}</div>
+                <div><strong>Ref: {ref_no}</strong></div>
+            </td>
+            <td style="width: 50%; text-align: right; vertical-align: top; line-height: 1.45;">
+                <div>{from_dept}</div>
+                <div>{station}</div>
+                <div><strong>{date_display}</strong></div>
+            </td>
+        </tr>
+    </table>
+
+    <div style="font-family: Arial, Helvetica, sans-serif; font-size: 10.5pt; font-weight: bold; line-height: 1.45; margin-bottom: 10px;">
+        {to_name}
+    </div>
+
+    <div style="font-family: Arial, Helvetica, sans-serif; font-size: 11pt; font-weight: bold; text-align: center; margin: 10px 0 14px 0; line-height: 1.4;">
+        <u>{heading}</u>
+    </div>
+
+    <div style="font-family: Georgia, 'Times New Roman', serif; font-size: 10.5pt; line-height: 1.55; color: #0f172a;">
+        {body_html}
+    </div>
+
+    <div style="margin-top: 24px; font-family: Arial, Helvetica, sans-serif; font-size: 9.5pt; text-align: right; page-break-inside: avoid;">
+        {_build_digital_signature_box_html(from_name, from_rank, from_appointment, from_authority, date_raw, from_dept, signature_style=signature_style, station=station, signature_image_path=sig_img_path)}
+    </div>
+    """
+
+
 HTML_BUILDERS = {
     'leave_application': _build_leave_application_html,
     'formal_letter': _build_formal_letter_html,
@@ -575,6 +670,7 @@ HTML_BUILDERS = {
     'office_note': _build_office_note_html,
     'office_order': _build_office_order_html,
     'technical_report': _build_technical_report_html,
+    'weekly_report': _build_weekly_report_html,
 }
 
 CLASS_COLORS = {
@@ -1288,17 +1384,68 @@ def _build_pdf_pure_python(doc_type, fields, body_content, passcode=None):
                 ay += 13.5
             canvas.y = box_top + box_h + 12.0
 
+    elif doc_type == 'weekly_report':
+        from .presets import LETTERHEAD_PRESETS, build_weekly_heading
+        preset_key = _clean_str(fields.get('letterhead_preset'))
+        preset = LETTERHEAD_PRESETS.get(preset_key, {})
+        tele = _clean_str(fields.get('tele') or preset.get('tele') or '020-27146000/2204')
+        ref_no = _clean_str(fields.get('reference_number') or '007/SCRI/RR/001/EM')
+        to_val = _clean_str(fields.get('to_name') or fields.get('to') or 'HQ FE&M')
+        date_display = f"dt {date_str}" if date_str and not date_str.lower().startswith('dt') else date_str
+
+        top_row_y = canvas.y
+        canvas.draw_text(MARGIN_X, top_row_y + 9.5, f'Tele: {tele}', font='F1', size=9.5)
+        canvas.draw_text(MARGIN_X, top_row_y + 23.0, f'Ref: {ref_no}', font='F2', size=9.5)
+
+        canvas.draw_text_right(right_edge, top_row_y + 9.5, from_dept, font='F1', size=9.5)
+        canvas.draw_text_right(right_edge, top_row_y + 23.0, station, font='F1', size=9.5)
+        if date_display:
+            canvas.draw_text_right(right_edge, top_row_y + 36.5, date_display, font='F2', size=9.5)
+        canvas.y = top_row_y + 48.0
+
+        for to_line in to_val.split('\n'):
+            for wrapped in _wrap_text(to_line, canvas.content_width * 0.75, 'F2', 10.5):
+                canvas.draw_text(MARGIN_X, canvas.y + 10.5, wrapped, font='F2', size=10.5)
+                canvas.y += 14.5
+        canvas.y += 6.0
+
+        heading = build_weekly_heading(fields)
+        for hline in _wrap_text(heading, canvas.content_width, 'F2', 11.0):
+            canvas.ensure_space(16.0)
+            canvas.draw_text_centered(center_x, canvas.y + 11.0, hline, font='F2', size=11.0)
+            hw = _measure_text(hline, 'F2', 11.0)
+            canvas.draw_line(center_x - hw / 2.0, canvas.y + 13.0, center_x + hw / 2.0, canvas.y + 13.0, width=0.8)
+            canvas.y += 16.0
+        canvas.y += 8.0
+
     # Body paragraphs
-    paras = [p.strip() for p in (body_content or '').split('\n') if p.strip()]
-    if not paras:
-        canvas.add_wrapped_paragraph('[No Content]', font='F4', size=10.5)
+    if doc_type == 'weekly_report':
+        from .body_parser import parse_weekly_paragraphs
+        from .presets import resolve_unit_code
+        parsed = parse_weekly_paragraphs(body_content)
+        if not parsed:
+            unit = resolve_unit_code(fields)
+            parsed = parse_weekly_paragraphs(
+                f"1. Weekly update of {unit} given in succeeding paras.\n"
+                f"2. For your info & necessary action pl."
+            )
+        for item in parsed:
+            indent_pt = 32.0 if item['depth'] == 1 else (54.0 if item['depth'] >= 2 else 0.0)
+            prefix = f"{item['num']}   " if item['num'] else ('• ' if item['is_bullet'] else '')
+            text_line = f"{prefix}{item['leadin']}{' ' if item['leadin'] and item['rest'] else ''}{item['rest']}"
+            font_use = 'F2' if (item['leadin'] and not item['rest']) else 'F4'
+            canvas.add_wrapped_paragraph(text_line, font=font_use, size=10.5, left_indent=indent_pt, space_after=8.0)
     else:
-        for para in paras:
-            if para.startswith(('- ', '* ', '• ')):
-                clean_item = re.sub(r'^(?:•|-|\*)\s*', '', para)
-                canvas.add_wrapped_paragraph(clean_item, font='F4', size=10.5, left_indent=18.0, bullet='•', space_after=6.0)
-            else:
-                canvas.add_wrapped_paragraph(para, font='F4', size=10.5, space_after=9.0)
+        paras = [p.strip() for p in (body_content or '').split('\n') if p.strip()]
+        if not paras:
+            canvas.add_wrapped_paragraph('[No Content]', font='F4', size=10.5)
+        else:
+            for para in paras:
+                if para.startswith(('- ', '* ', '• ')):
+                    clean_item = re.sub(r'^(?:•|-|\*)\s*', '', para)
+                    canvas.add_wrapped_paragraph(clean_item, font='F4', size=10.5, left_indent=18.0, bullet='•', space_after=6.0)
+                else:
+                    canvas.add_wrapped_paragraph(para, font='F4', size=10.5, space_after=9.0)
 
     # Archetype-specific post-body sections
     if doc_type == 'office_memo':

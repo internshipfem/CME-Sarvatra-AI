@@ -36,6 +36,10 @@ KEYWORD_MAP = {
         'leave', 'leave application', 'casual leave', 'annual leave',
         'station leave', 'apply for leave', 'leave request', 'earned leave',
     ],
+    'weekly_report': [
+        'weekly report', 'weekly update', 'cdr update', 'commander update',
+        'weekly brief', 'weekly progress', 'scri update',
+    ],
 }
 
 # Human-readable labels
@@ -47,6 +51,7 @@ DOCUMENT_TYPE_LABELS = {
     'office_order': 'Office Order',
     'technical_report': 'Technical Report',
     'leave_application': 'Leave Application',
+    'weekly_report': 'Weekly Report',
 }
 
 DOCUMENT_TYPE_ICONS = {
@@ -57,6 +62,7 @@ DOCUMENT_TYPE_ICONS = {
     'office_order': 'ORDER',
     'technical_report': 'REPORT',
     'leave_application': 'LEAVE',
+    'weekly_report': 'WEEKLY',
 }
 
 

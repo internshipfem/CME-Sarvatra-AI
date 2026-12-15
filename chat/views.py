@@ -130,6 +130,13 @@ def chat_home(request, conversation_id=None):
     authority = profile.authority or ''
     signature_style = profile.signature_style or 'military'
     signature_text = profile.signature_text or ''
+    default_letterhead = profile.default_letterhead or 'hq_cme'
+    default_unit_code = profile.default_unit_code or ''
+    default_weekly_to = profile.default_weekly_to or 'HQ FE&M'
+    default_tele = profile.default_tele or ''
+
+    from .document_engine.presets import get_client_presets
+    presets = get_client_presets()
 
     # Get all generated documents for the Documents tab
     recent_documents = GeneratedDocument.objects.filter(user=user)
@@ -150,6 +157,12 @@ def chat_home(request, conversation_id=None):
         'authority': authority,
         'signature_style': signature_style,
         'signature_text': signature_text,
+        'default_letterhead': default_letterhead,
+        'default_unit_code': default_unit_code,
+        'default_weekly_to': default_weekly_to,
+        'default_tele': default_tele,
+        'presets': presets,
+        'presets_json': json.dumps(presets),
         'engine_healthy': ollama_client.check_health(),
         'hosted_nas_available': hosted_search.can_search(user),
         'recent_documents': recent_documents,
@@ -788,11 +801,12 @@ def edit_message_stream(request, conversation_id, message_id):
 @require_GET
 def list_document_types_api(request):
     """Return available document types with labels, icons, and fields."""
+    from .document_engine.presets import get_client_presets
     types = get_all_document_types()
     for t in types:
         t['required_fields'] = get_required_fields(t['type'])
         t['optional_fields'] = get_optional_fields(t['type'])
-    return JsonResponse({'document_types': types})
+    return JsonResponse({'document_types': types, 'presets': get_client_presets()})
 
 
 @login_required
@@ -843,7 +857,7 @@ def generate_document_api(request):
     model_name = data.get('model_name')
     conversation_id = data.get('conversation_id')
 
-    if not doc_type or not collected_fields:
+    if not doc_type or (not collected_fields and doc_type != 'weekly_report'):
         return JsonResponse({'error': 'Missing doc_type or collected_fields'}, status=400)
 
     conversation = None
@@ -1389,6 +1403,14 @@ def update_profile_api(request):
         profile.signature_style = str(data['signature_style']).strip() or 'military'
     if 'signature_text' in data:
         profile.signature_text = str(data['signature_text']).strip()
+    if 'default_letterhead' in data:
+        profile.default_letterhead = str(data['default_letterhead']).strip() or 'hq_cme'
+    if 'default_unit_code' in data:
+        profile.default_unit_code = str(data['default_unit_code']).strip()
+    if 'default_weekly_to' in data:
+        profile.default_weekly_to = str(data['default_weekly_to']).strip() or 'HQ FE&M'
+    if 'default_tele' in data:
+        profile.default_tele = str(data['default_tele']).strip()
 
     profile.save()
 
@@ -1407,6 +1429,10 @@ def update_profile_api(request):
             'authority': profile.authority,
             'signature_style': profile.signature_style,
             'signature_text': profile.signature_text,
+            'default_letterhead': profile.default_letterhead,
+            'default_unit_code': profile.default_unit_code,
+            'default_weekly_to': profile.default_weekly_to,
+            'default_tele': profile.default_tele,
         }
     })
 

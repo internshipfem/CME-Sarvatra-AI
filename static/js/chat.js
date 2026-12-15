@@ -1,29 +1,58 @@
 
-const LETTERHEAD_PRESETS = {
+function loadSarvatraPresets() {
+    const el = document.getElementById('sarvatra-presets');
+    if (el && el.textContent) {
+        try {
+            return JSON.parse(el.textContent);
+        } catch (e) {}
+    }
+    return {};
+}
+
+const SARVATRA_PRESETS = loadSarvatraPresets();
+
+const LETTERHEAD_PRESETS = (SARVATRA_PRESETS && SARVATRA_PRESETS.letterheads) ? SARVATRA_PRESETS.letterheads : {
     'hq_cme': {
         org: 'COLLEGE OF MILITARY ENGINEERING',
         sub: 'Dapodi, Pune - 411031 | Corps of Engineers',
-        dept: 'Combat Engineering Wing'
+        dept: 'Combat Engineering Wing',
+        unit_code: 'HQ CME',
+        tele: '020-27146000/2204'
     },
     'fce': {
         org: 'FACULTY OF COMBAT ENGINEERING',
         sub: 'College of Military Engineering, Dapodi, Pune – 411031',
-        dept: 'Faculty of Combat Engineering'
+        dept: 'Faculty of Combat Engineering',
+        unit_code: 'FCE',
+        tele: '020-27146000/2204'
     },
     'feme': {
         org: 'FACULTY OF ELEC & MECH ENGINEERING',
         sub: 'College of Military Engineering, Dapodi, Pune – 411031',
-        dept: 'Faculty of Electrical & Mechanical Engineering'
+        dept: 'Faculty of Electrical & Mechanical Engineering',
+        unit_code: 'FE&M',
+        tele: '020-27146000/2204'
+    },
+    'feme_scri': {
+        org: 'FAC OF ELECT & MECH ENGG (SCRI)',
+        sub: 'College of Military Engineering, Dapodi, Pune – 411031',
+        dept: 'SCRI, Faculty of Electrical & Mechanical Engineering',
+        unit_code: 'SCRI',
+        tele: '7532'
     },
     'ctw': {
         org: 'CADETS TRAINING WING',
         sub: 'College of Military Engineering, Dapodi, Pune – 411031',
-        dept: 'Cadets Training Wing'
+        dept: 'Cadets Training Wing',
+        unit_code: 'CTW',
+        tele: '020-27146000/2204'
     },
     'cme_it': {
         org: 'FACULTY OF INFORMATION TECHNOLOGY',
         sub: 'College of Military Engineering, Dapodi, Pune – 411031',
-        dept: 'Faculty of Information Technology'
+        dept: 'Faculty of Information Technology',
+        unit_code: 'CME-IT',
+        tele: '020-27146000/2204'
     }
 };
 
@@ -40,7 +69,16 @@ function onLetterheadPresetChanged(val) {
     if (preset) {
         const deptInput = document.getElementById('doc_field_from_department');
         if (deptInput && preset.dept) deptInput.value = preset.dept;
+        const unitInput = document.getElementById('doc_field_unit_code');
+        if (unitInput && preset.unit_code) unitInput.value = preset.unit_code;
+        const teleInput = document.getElementById('doc_field_tele');
+        if (teleInput && preset.tele) teleInput.value = preset.tele;
+        const teleEl = document.getElementById('docPaperTele');
+        if (teleEl && preset.tele) teleEl.textContent = 'Tele: ' + preset.tele;
         updatePaperLetterhead(preset.org, preset.sub, preset.dept);
+        if (currentDocType === 'weekly_report') {
+            refreshWeeklyHeadingPreview();
+        }
     }
 }
 
@@ -83,6 +121,9 @@ function detectDocumentIntent(text) {
     }
     if (/\b(technical report|trial report|evaluation report)\b/.test(lower)) {
         return { type: 'technical_report', label: 'Technical Report' };
+    }
+    if (/\b(weekly report|weekly update|cdr update|commander update|weekly brief|scri update)\b/.test(lower)) {
+        return { type: 'weekly_report', label: 'Weekly Report' };
     }
     return null;
 }
@@ -1893,6 +1934,8 @@ function getDocTypeSvg(type) {
             return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>';
         case 'leave_application':
             return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><path d="M9 14l2 2 4-4"></path></svg>';
+        case 'weekly_report':
+            return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="8" y1="2" x2="8" y2="6"></line><line x1="16" y1="2" x2="16" y2="6"></line><line x1="7" y1="12" x2="17" y2="12"></line><line x1="7" y1="16" x2="13" y2="16"></line></svg>';
         default:
             return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
     }
@@ -2152,6 +2195,65 @@ const DOC_DEFINITIONS = {
             { name: 'station_address', label: 'Station / Contact Address During Leave', placeholder: 'Address or contact during leave...' },
             { name: 'relieving_officer', label: 'Relieving / Handover Officer', placeholder: 'Name & rank of relieving officer...' }
         ]
+    },
+    weekly_report: {
+        title: 'Weekly Report',
+        required: [
+            {
+                name: 'reporting_period',
+                label: 'Reporting Period',
+                type: 'select',
+                optional: true,
+                options: (SARVATRA_PRESETS && SARVATRA_PRESETS.reporting_periods) || [
+                    'Current Week (Last 7 Days)',
+                    'Previous Week',
+                    'This Month to Date',
+                    'Custom Dates'
+                ]
+            },
+            { name: 'from_date', label: 'Period From', placeholder: 'e.g. 08 Dec 2026', optional: true, rowGroup: 'period_dates' },
+            { name: 'to_date', label: 'Period To', placeholder: 'e.g. 15 Dec 2026', optional: true, rowGroup: 'period_dates' },
+            {
+                name: 'report_category',
+                label: 'Primary Focus / Category',
+                type: 'select',
+                optional: true,
+                options: (SARVATRA_PRESETS && SARVATRA_PRESETS.weekly_categories) || [
+                    'General Weekly Update (All Sections)',
+                    'IR&D Projects & Trials',
+                    'Visits & Industry Interactions',
+                    'Internships & Academic Courses',
+                    'VC, Seminars & Briefings',
+                    'Training & MES Works'
+                ]
+            },
+            { name: 'to_name', label: 'Addressee HQ', list: 'weeklyAddresseeList', placeholder: 'e.g. HQ FE&M', optional: true, rowGroup: 'weekly_target' },
+            { name: 'unit_code', label: 'Unit / Cell Code', list: 'unitCodeList', placeholder: 'e.g. SCRI, FCE', optional: true, rowGroup: 'weekly_target' },
+            {
+                name: 'section_snippet',
+                label: 'Quick-Insert Section',
+                type: 'snippet_select',
+                optional: true,
+                options: (SARVATRA_PRESETS && SARVATRA_PRESETS.weekly_snippets) || []
+            },
+            { name: 'key_points', label: 'Weekly Updates & Activities', type: 'textarea', placeholder: 'Optional: enter updates (visits, IR&D projects, trials, VCs) or use Quick-Insert above...', optional: true }
+        ],
+        optional: [
+            {
+                name: 'closing_note',
+                label: 'Closing Remark',
+                type: 'select',
+                options: (SARVATRA_PRESETS && SARVATRA_PRESETS.closing_notes) || [
+                    'For your info & necessary action pl.',
+                    'For your necessary action pl.',
+                    'For your info pl.',
+                    'Submitted for perusal and necessary action, please.',
+                    'None (Omit closing para)'
+                ]
+            },
+            { name: 'tele', label: 'Tele / Intercom', list: 'telePresetList', placeholder: 'e.g. 7532' },
+            { name: 'subject', label: 'Custom Heading Override', placeholder: 'Optional custom heading (auto-built from Unit & Period if blank)' }
+        ]
     }
 };
 
@@ -2176,7 +2278,8 @@ const ARCHETYPE_FORM_CODES = {
     office_note: 'Form: NOTE-SHEET',
     office_order: 'Form: ORDER-GEN',
     technical_report: 'Form: TECH-REP',
-    leave_application: 'Form: LVE-APP'
+    leave_application: 'Form: LVE-APP',
+    weekly_report: 'Form: WKLY-RPT'
 };
 
 function switchModalDocType(docType, preserveDoc = false) {
@@ -2228,9 +2331,62 @@ function switchModalDocType(docType, preserveDoc = false) {
         if (sizeBadge) sizeBadge.textContent = 'Draft';
         const metaEl = document.getElementById('docResultMeta');
         if (metaEl) metaEl.textContent = '';
+
+        const lhSelect = document.getElementById('doc_field_letterhead_preset');
+        if (lhSelect) {
+            if (docType === 'weekly_report') {
+                lhSelect.value = window.USER_LETTERHEAD || 'feme_scri';
+            } else if (window.USER_LETTERHEAD) {
+                lhSelect.value = window.USER_LETTERHEAD;
+            } else {
+                lhSelect.value = 'hq_cme';
+            }
+        }
     }
 
     renderModalFields(def);
+
+    if (!preserveDoc) {
+        const lhSelect = document.getElementById('doc_field_letterhead_preset');
+        const activeLh = (lhSelect && lhSelect.value) || window.USER_LETTERHEAD || (docType === 'weekly_report' ? 'feme_scri' : 'hq_cme');
+        const lhObj = LETTERHEAD_PRESETS[activeLh];
+
+        const fromNameEl = document.getElementById('doc_field_from_name');
+        const fromRankEl = document.getElementById('doc_field_from_rank');
+        const fromAppEl = document.getElementById('doc_field_from_appointment');
+        const fromAuthEl = document.getElementById('doc_field_from_authority');
+        const deptInput = document.getElementById('doc_field_from_department');
+        if (fromNameEl && !fromNameEl.value && window.USER_NAME) fromNameEl.value = window.USER_NAME;
+        if (fromRankEl && !fromRankEl.value && window.USER_RANK) fromRankEl.value = window.USER_RANK;
+        if (fromAppEl && !fromAppEl.value && window.USER_APPOINTMENT) fromAppEl.value = window.USER_APPOINTMENT;
+        if (fromAuthEl && !fromAuthEl.value && window.USER_AUTHORITY) fromAuthEl.value = window.USER_AUTHORITY;
+        if (deptInput && (!deptInput.value || deptInput.value === 'Combat Engineering Wing')) {
+            deptInput.value = (docType === 'weekly_report' && lhObj && lhObj.dept) ? lhObj.dept : (window.USER_DEPT || 'Combat Engineering Wing');
+        }
+
+        if (docType === 'weekly_report') {
+            const unitInput = document.getElementById('doc_field_unit_code');
+            const toInput = document.getElementById('doc_field_to_name');
+            const teleInput = document.getElementById('doc_field_tele');
+            const fromDateInput = document.getElementById('doc_field_from_date');
+            const toDateInput = document.getElementById('doc_field_to_date');
+
+            if (unitInput && !unitInput.value) {
+                unitInput.value = window.USER_UNIT_CODE || (lhObj && lhObj.unit_code) || 'SCRI';
+            }
+            if (toInput && !toInput.value) {
+                toInput.value = window.USER_WEEKLY_TO || 'HQ FE&M';
+            }
+            if (teleInput && !teleInput.value) {
+                teleInput.value = window.USER_TELE || (lhObj && lhObj.tele) || '7532';
+            }
+            const computed = computeWeeklyDates('Current Week (Last 7 Days)');
+            if (computed) {
+                if (fromDateInput && !fromDateInput.value) fromDateInput.value = computed.fromDate;
+                if (toDateInput && !toDateInput.value) toDateInput.value = computed.toDate;
+            }
+        }
+    }
 
     if (!preserveDoc) {
         // Render fresh blank draft formulation sheet (no fake prebuilt text)
@@ -2254,79 +2410,126 @@ function switchModalDocType(docType, preserveDoc = false) {
     setTimeout(resetStudioScroll, 20);
 }
 
+function buildStudioFieldControl(field, isRequired) {
+    const effectivelyRequired = Boolean(isRequired && !field.optional);
+    const group = document.createElement('div');
+    group.className = 'form-group';
+
+    const label = document.createElement('label');
+    label.className = 'doc-label';
+    label.innerHTML = effectivelyRequired
+        ? `${escapeHtml(field.label)} <span class="req">*</span>`
+        : escapeHtml(field.label);
+
+    let input;
+    if (field.type === 'select' || field.type === 'snippet_select') {
+        input = document.createElement('select');
+        input.className = 'doc-input';
+        if (field.type === 'snippet_select') {
+            const defOpt = document.createElement('option');
+            defOpt.value = '';
+            defOpt.textContent = '-- Insert section template --';
+            input.appendChild(defOpt);
+            (field.options || []).forEach(opt => {
+                const optionEl = document.createElement('option');
+                if (opt && typeof opt === 'object') {
+                    optionEl.value = opt.template || opt.value || '';
+                    optionEl.textContent = opt.label || opt.id || '';
+                } else {
+                    optionEl.value = opt;
+                    optionEl.textContent = opt;
+                }
+                input.appendChild(optionEl);
+            });
+            input.addEventListener('change', function() {
+                const snippetText = (this.value || '').trim();
+                if (!snippetText) return;
+                const kp = document.getElementById('doc_field_key_points');
+                if (kp) {
+                    const existing = kp.value.trim();
+                    kp.value = existing ? `${existing}\n${snippetText}` : snippetText;
+                    autoExpandTextarea(kp);
+                    kp.focus();
+                }
+                this.value = '';
+            });
+        } else {
+            (field.options || []).forEach(opt => {
+                const optionEl = document.createElement('option');
+                if (opt && typeof opt === 'object') {
+                    optionEl.value = opt.value !== undefined ? opt.value : (opt.label || '');
+                    optionEl.textContent = opt.label || opt.value || '';
+                } else {
+                    optionEl.value = opt;
+                    optionEl.textContent = opt;
+                }
+                input.appendChild(optionEl);
+            });
+        }
+    } else if (field.type === 'textarea') {
+        input = document.createElement('textarea');
+        input.className = 'doc-textarea';
+        input.rows = 2;
+        input.addEventListener('input', function() {
+            autoExpandTextarea(this);
+        });
+        setTimeout(() => autoExpandTextarea(input), 15);
+    } else {
+        input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'doc-input';
+        if (field.list) {
+            input.setAttribute('list', field.list);
+        }
+    }
+
+    input.name = field.name;
+    input.id = `doc_field_${field.name}`;
+    if (field.type !== 'select' && field.type !== 'snippet_select') {
+        input.placeholder = field.placeholder || '';
+    }
+    if (effectivelyRequired) {
+        input.required = true;
+    }
+
+    group.appendChild(label);
+    group.appendChild(input);
+    return group;
+}
+
+function appendFieldListToContainer(fields, container, isRequired) {
+    if (!container || !Array.isArray(fields)) return;
+    let i = 0;
+    while (i < fields.length) {
+        const field = fields[i];
+        if (field.rowGroup && i + 1 < fields.length && fields[i + 1].rowGroup === field.rowGroup) {
+            const row = document.createElement('div');
+            row.style.display = 'grid';
+            row.style.gridTemplateColumns = '1fr 1fr';
+            row.style.gap = '8px';
+            while (i < fields.length && fields[i].rowGroup === field.rowGroup) {
+                row.appendChild(buildStudioFieldControl(fields[i], isRequired));
+                i += 1;
+            }
+            container.appendChild(row);
+        } else {
+            container.appendChild(buildStudioFieldControl(field, isRequired));
+            i += 1;
+        }
+    }
+}
+
 function renderModalFields(def) {
     const container = document.getElementById('dynamicFormFields');
     if (!container) return;
     container.innerHTML = '';
+    appendFieldListToContainer(def.required || [], container, true);
 
-    // Render required fields
-    def.required.forEach(field => {
-        const group = document.createElement('div');
-        group.className = 'form-group';
-
-        const label = document.createElement('label');
-        label.className = 'doc-label';
-        label.innerHTML = `${escapeHtml(field.label)} <span class="req">*</span>`;
-
-        let input;
-        if (field.type === 'textarea') {
-            input = document.createElement('textarea');
-            input.className = 'doc-textarea';
-            input.rows = 2;
-            input.addEventListener('input', function() {
-                autoExpandTextarea(this);
-            });
-            setTimeout(() => autoExpandTextarea(input), 15);
-        } else {
-            input = document.createElement('input');
-            input.type = 'text';
-            input.className = 'doc-input';
-        }
-        input.name = field.name;
-        input.id = `doc_field_${field.name}`;
-        input.placeholder = field.placeholder || '';
-        input.required = true;
-
-        group.appendChild(label);
-        group.appendChild(input);
-        container.appendChild(group);
-    });
-
-    // Render optional fields
     const optContainer = document.getElementById('dynamicOptionalFields');
     if (optContainer) {
         optContainer.innerHTML = '';
         if (def.optional && def.optional.length > 0) {
-            def.optional.forEach(field => {
-                const group = document.createElement('div');
-                group.className = 'form-group';
-
-                const label = document.createElement('label');
-                label.className = 'doc-label';
-                label.textContent = field.label;
-
-                let input;
-                if (field.type === 'textarea') {
-                    input = document.createElement('textarea');
-                    input.className = 'doc-textarea';
-                    input.rows = 2;
-                    input.addEventListener('input', function() {
-                        autoExpandTextarea(this);
-                    });
-                    setTimeout(() => autoExpandTextarea(input), 15);
-                } else {
-                    input = document.createElement('input');
-                    input.type = 'text';
-                    input.className = 'doc-input';
-                }
-                input.name = field.name;
-                input.id = `doc_field_${field.name}`;
-                input.placeholder = field.placeholder || '';
-
-                group.appendChild(label);
-                group.appendChild(input);
-                optContainer.appendChild(group);
-            });
+            appendFieldListToContainer(def.optional, optContainer, false);
         }
     }
 }
@@ -2412,10 +2615,16 @@ function collectCurrentFormFields() {
     }
 
     if (!fields.from_name && window.USER_NAME) fields.from_name = window.USER_NAME;
+    if (!fields.from_rank && window.USER_RANK) fields.from_rank = window.USER_RANK;
+    if (!fields.from_appointment && window.USER_APPOINTMENT) fields.from_appointment = window.USER_APPOINTMENT;
+    if (!fields.from_authority && window.USER_AUTHORITY) fields.from_authority = window.USER_AUTHORITY;
     if (!fields.from_department) fields.from_department = window.USER_DEPT || 'Combat Engineering Wing';
     if (!fields.from_employee_id) fields.from_employee_id = window.USER_EMP_ID || 'EMP-001';
 
-    const lhPreset = getElValue('doc_field_letterhead_preset');
+    let lhPreset = getElValue('doc_field_letterhead_preset');
+    if (!lhPreset && currentDocType === 'weekly_report') {
+        lhPreset = window.USER_LETTERHEAD || 'feme_scri';
+    }
     if (lhPreset) {
         fields.letterhead_preset = lhPreset;
         if (LETTERHEAD_PRESETS[lhPreset]) {
@@ -2423,6 +2632,29 @@ function collectCurrentFormFields() {
             if (!fields.sub_header) fields.sub_header = LETTERHEAD_PRESETS[lhPreset].sub;
             if (!fields.from_department || fields.from_department === 'Combat Engineering Wing') {
                 fields.from_department = LETTERHEAD_PRESETS[lhPreset].dept;
+            }
+            if (!fields.unit_code && LETTERHEAD_PRESETS[lhPreset].unit_code) {
+                fields.unit_code = LETTERHEAD_PRESETS[lhPreset].unit_code;
+            }
+            if (!fields.tele && LETTERHEAD_PRESETS[lhPreset].tele) {
+                fields.tele = LETTERHEAD_PRESETS[lhPreset].tele;
+            }
+        }
+    }
+
+    if (currentDocType === 'weekly_report') {
+        if (!fields.unit_code && window.USER_UNIT_CODE) fields.unit_code = window.USER_UNIT_CODE;
+        if (!fields.to_name && !fields.to) {
+            const defTo = window.USER_WEEKLY_TO || 'HQ FE&M';
+            fields.to_name = defTo;
+            fields.to = defTo;
+        }
+        if (!fields.tele && window.USER_TELE) fields.tele = window.USER_TELE;
+        if (!fields.from_date || !fields.to_date) {
+            const periodDates = computeWeeklyDates(fields.reporting_period || 'Current Week (Last 7 Days)');
+            if (periodDates) {
+                if (!fields.from_date) fields.from_date = periodDates.fromDate;
+                if (!fields.to_date) fields.to_date = periodDates.toDate;
             }
         }
     }
@@ -2490,11 +2722,46 @@ function setupLivePreviewSync() {
     const subInput = document.getElementById('doc_field_subject') || document.getElementById('doc_field_title') || document.getElementById('doc_field_meeting_title');
     if (subInput) {
         subInput.oninput = () => {
+            if (currentDocType === 'weekly_report') {
+                refreshWeeklyHeadingPreview();
+                return;
+            }
             const el = document.getElementById('docPaperSubjectText');
             if (el) {
                 el.textContent = subInput.value.trim().toUpperCase() || '[OFFICIAL SUBJECT LINE WILL APPEAR HERE]';
             }
         };
+    }
+
+    if (currentDocType === 'weekly_report') {
+        const periodSel = document.getElementById('doc_field_reporting_period');
+        const fromDateInput = document.getElementById('doc_field_from_date');
+        const toDateInput = document.getElementById('doc_field_to_date');
+        const unitCodeInput = document.getElementById('doc_field_unit_code');
+        const teleInput = document.getElementById('doc_field_tele');
+
+        if (periodSel) {
+            periodSel.onchange = () => {
+                const computed = computeWeeklyDates(periodSel.value);
+                if (computed) {
+                    if (fromDateInput) fromDateInput.value = computed.fromDate;
+                    if (toDateInput) toDateInput.value = computed.toDate;
+                }
+                refreshWeeklyHeadingPreview();
+            };
+        }
+        if (fromDateInput) fromDateInput.oninput = refreshWeeklyHeadingPreview;
+        if (toDateInput) toDateInput.oninput = refreshWeeklyHeadingPreview;
+        if (unitCodeInput) unitCodeInput.oninput = refreshWeeklyHeadingPreview;
+        if (teleInput) {
+            teleInput.oninput = () => {
+                const el = document.getElementById('docPaperTele');
+                if (el) {
+                    const val = teleInput.value.trim() || window.USER_TELE || '7532';
+                    el.textContent = /^tele:/i.test(val) ? val : `Tele: ${val}`;
+                }
+            };
+        }
     }
 
     const leaveTypeInput = document.getElementById('doc_field_leave_type');
@@ -2616,6 +2883,18 @@ async function startDocumentCreation(docType, initialMessage = '') {
                 const dateText = document.getElementById('formDateText');
                 if (dateText) dateText.textContent = data.auto_filled.date;
                 syncDateToPicker(data.auto_filled.date);
+            }
+
+            if (data.auto_filled) {
+                if (data.auto_filled.letterhead_preset) {
+                    const lhEl = document.getElementById('doc_field_letterhead_preset');
+                    if (lhEl) lhEl.value = data.auto_filled.letterhead_preset;
+                }
+                for (const [k, v] of Object.entries(data.auto_filled)) {
+                    if (!v) continue;
+                    const el = document.getElementById(`doc_field_${k}`);
+                    if (el && !el.value) el.value = v;
+                }
             }
 
             // Pre-fill extracted fields if any was provided in initial chat
@@ -2865,10 +3144,19 @@ function extractPaperAllFields() {
     const subHeader = getElText('docPaperSub', true);
     if (subHeader) fields.sub_header = subHeader;
 
+    const teleRaw = getElText('docPaperTele', true);
+    if (teleRaw) {
+        const cleanedTele = teleRaw.replace(/^tele\s*:\s*/i, '').trim();
+        if (cleanedTele) fields.tele = cleanedTele;
+    }
+
     const ref = getElText('docPaperRef', true);
     if (ref) fields.reference_number = ref;
 
-    const date = getElText('docPaperDate', true);
+    const rawDate = getElText('docPaperDate', true);
+    const date = (currentDocType === 'weekly_report' && rawDate)
+        ? rawDate.replace(/^dt\s+/i, '').trim()
+        : rawDate;
     if (date) fields.date = date;
 
     const to = getElText('docPaperTo', true);
@@ -3010,10 +3298,14 @@ function getSuggestedPdfFilename() {
         return s;
     };
 
-    // 1. Live form inputs (Subject / Meeting Title / Title)
+    // 1. Live form inputs (Subject / Meeting Title / Title / Weekly Update Heading)
     for (const id of ['doc_field_subject', 'doc_field_meeting_title', 'doc_field_title']) {
         const val = cleanCand(getElValue(id));
         if (val) return _sanitizePdfFilename(val);
+    }
+    if (currentDocType === 'weekly_report') {
+        const weeklyHeading = cleanCand(formatWeeklyPeriodHeading(collectCurrentFormFields()));
+        if (weeklyHeading) return _sanitizePdfFilename(weeklyHeading);
     }
 
     // 2. Live paper preview subject or server-suggested filename
@@ -3285,6 +3577,174 @@ async function handleDocumentRegenerate(restorePrevious = false) {
     }
 }
 
+const WEEKLY_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatMilDateObj(dt) {
+    const d = String(dt.getDate()).padStart(2, '0');
+    const m = WEEKLY_MONTH_NAMES[dt.getMonth()];
+    const y = dt.getFullYear();
+    return `${d} ${m} ${y}`;
+}
+
+function parseWeeklyShortDateParts(val) {
+    const s = String(val || '').trim();
+    if (!s) return null;
+    const m = s.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{2,4})$/);
+    if (!m) return null;
+    return {
+        day: m[1].padStart(2, '0'),
+        mon: m[2].slice(0, 3).toUpperCase(),
+        yr2: m[3].slice(-2),
+    };
+}
+
+function formatWeeklyShortDate(val) {
+    const parts = parseWeeklyShortDateParts(val);
+    if (parts) {
+        return `${parts.day} ${parts.mon} ${parts.yr2}`;
+    }
+    return String(val || '').trim().toUpperCase();
+}
+
+function computeWeeklyDates(periodName) {
+    const label = String(periodName || '').toLowerCase();
+    if (label.indexOf('custom') !== -1) return null;
+    const today = new Date();
+    let start = new Date(today.getTime());
+    let end = new Date(today.getTime());
+    if (label.indexOf('previous') !== -1) {
+        start.setDate(today.getDate() - 14);
+        end.setDate(today.getDate() - 7);
+    } else if (label.indexOf('month') !== -1) {
+        start = new Date(today.getFullYear(), today.getMonth(), 1);
+    } else {
+        start.setDate(today.getDate() - 7);
+    }
+    return {
+        fromDate: formatMilDateObj(start),
+        toDate: formatMilDateObj(end)
+    };
+}
+
+function resolveWeeklyUnitCode(fields) {
+    fields = fields || {};
+    if (fields.unit_code && String(fields.unit_code).trim()) {
+        return String(fields.unit_code).trim().toUpperCase();
+    }
+    if (fields.letterhead_preset && LETTERHEAD_PRESETS[fields.letterhead_preset] && LETTERHEAD_PRESETS[fields.letterhead_preset].unit_code) {
+        return LETTERHEAD_PRESETS[fields.letterhead_preset].unit_code;
+    }
+    if (window.USER_UNIT_CODE) {
+        return String(window.USER_UNIT_CODE).trim().toUpperCase();
+    }
+    const org = String(fields.organization || fields.from_department || '').toUpperCase();
+    if (org.indexOf('SCRI') !== -1) return 'SCRI';
+    if (org.indexOf('FCE') !== -1 || org.indexOf('COMBAT') !== -1) return 'FCE';
+    if (org.indexOf('CTW') !== -1 || org.indexOf('CADET') !== -1) return 'CTW';
+    if (org.indexOf('IT') !== -1 || org.indexOf('INFORMATION') !== -1) return 'CME-IT';
+    if (org.indexOf('FE&M') !== -1 || org.indexOf('ELEC') !== -1) return 'FE&M';
+    return 'SCRI';
+}
+
+function formatWeeklyPeriodHeading(fields) {
+    fields = fields || {};
+    const customSubj = String(fields.subject || '').trim();
+    if (customSubj && customSubj.indexOf('[OFFICIAL SUBJECT') === -1) {
+        return customSubj.toUpperCase();
+    }
+    const unitCode = resolveWeeklyUnitCode(fields);
+    const fallbackDates = computeWeeklyDates(fields.reporting_period || 'Current Week (Last 7 Days)');
+    const fromVal = fields.from_date || (fallbackDates ? fallbackDates.fromDate : '');
+    const toVal = fields.to_date || (fallbackDates ? fallbackDates.toDate : '');
+    const fromParts = parseWeeklyShortDateParts(fromVal);
+    const toParts = parseWeeklyShortDateParts(toVal);
+    if (fromParts && toParts) {
+        const fromStr = (fromParts.yr2 === toParts.yr2)
+            ? `${fromParts.day} ${fromParts.mon}`
+            : `${fromParts.day} ${fromParts.mon} ${fromParts.yr2}`;
+        const toStr = `${toParts.day} ${toParts.mon} ${toParts.yr2}`;
+        return `WEEKLY UPDATE ${unitCode}: FROM ${fromStr} TO ${toStr}`;
+    }
+    const fromShort = formatWeeklyShortDate(fromVal);
+    const toShort = formatWeeklyShortDate(toVal);
+    if (fromShort && toShort) {
+        return `WEEKLY UPDATE ${unitCode}: FROM ${fromShort} TO ${toShort}`;
+    }
+    if (fromShort) {
+        return `WEEKLY UPDATE ${unitCode}: ${fromShort}`;
+    }
+    return `WEEKLY UPDATE ${unitCode}`;
+}
+
+function refreshWeeklyHeadingPreview() {
+    if (currentDocType !== 'weekly_report') return;
+    const el = document.getElementById('docPaperSubjectText');
+    if (el) {
+        el.textContent = formatWeeklyPeriodHeading(collectCurrentFormFields());
+    }
+}
+
+function splitWeeklyLeadIn(text) {
+    if (!text) return { leadin: '', rest: '' };
+    const abbrSet = /^(?:m\/s|dr|prof|mr|mrs|ms|col|lt|maj|gen|brig|capt|sub|hav|nk|sep|hon|retd|no|dt|sr|jr|st|vs|etc|e\.g|i\.e|fig|ref|approx|w\.e\.f|wef|tele|http|https)$/i;
+    const stripped = text.trim();
+    let pos = 0;
+    const maxScan = Math.min(stripped.length, 75);
+    while (pos < maxScan) {
+        const slice = stripped.slice(pos);
+        const match = slice.match(/[.:](?=\s+\S)/);
+        if (!match) break;
+        const splitAt = pos + match.index + 1;
+        const candidate = stripped.slice(0, splitAt).trim();
+        const rest = stripped.slice(splitAt).trim();
+        const tokens = candidate.slice(0, -1).trim().split(/\s+/);
+        const lastTok = tokens.length ? tokens[tokens.length - 1] : '';
+        if (abbrSet.test(lastTok) || (lastTok.length <= 2 && /^[a-z]+$/i.test(lastTok) && candidate.endsWith('.'))) {
+            pos = splitAt;
+            continue;
+        }
+        const words = candidate.split(/\s+/);
+        if (words.length >= 1 && words.length <= 8 && candidate.length <= 68 && rest) {
+            return { leadin: candidate, rest: rest };
+        }
+        break;
+    }
+    return { leadin: '', rest: stripped };
+}
+
+function renderWeeklyParagraphHtml(rawContent) {
+    return (rawContent || '').split('\n')
+        .map(p => p.trim())
+        .filter(p => p.length > 0)
+        .map(line => {
+            let indentPx = 0;
+            if (/^\d+\.\d+\.\d+\.?\s+/.test(line)) {
+                indentPx = 44;
+            } else if (/^\d+\.\d+\.?\s+/.test(line) || /^\([a-z0-9]+\)\s+/i.test(line) || /^[a-z]\)\s+/i.test(line)) {
+                indentPx = 24;
+            }
+
+            let innerHtml = '';
+            const numMatch = line.match(/^(\d+(?:\.\d+)*\.?|\([a-z0-9]+\)|[a-z]\)|[-•])\s+(.*)$/i);
+            const prefix = numMatch ? `${numMatch[1]} ` : '';
+            const restBody = numMatch ? numMatch[2].trim() : line;
+            const split = splitWeeklyLeadIn(restBody);
+            const isClosing = /(?:given in|given below|succeeding|for your info|for info|necessary action)/i.test(restBody);
+
+            if (split.leadin) {
+                innerHtml = `<strong>${escapeHtml(prefix + split.leadin)}</strong> ${escapeHtml(split.rest)}`;
+            } else if (numMatch && restBody.split(/\s+/).length <= 6 && restBody.length <= 55 && !isClosing) {
+                innerHtml = `<strong>${escapeHtml(prefix + restBody)}</strong>`;
+            } else {
+                innerHtml = escapeHtml(line);
+            }
+
+            const topMargin = isClosing && /^(?:for your info|for your necessary|submitted for)/i.test(restBody) ? ' margin-top: 10px;' : '';
+            return `<p class="paper-para" style="margin-left: ${indentPx}px; text-indent: 0;${topMargin}">${innerHtml}</p>`;
+        })
+        .join('');
+}
+
 function renderDocumentPaperPreview(doc, fields) {
     fields = fields || {};
     const isLetter = doc.doc_type === 'formal_letter';
@@ -3293,6 +3753,7 @@ function renderDocumentPaperPreview(doc, fields) {
     const isNote = doc.doc_type === 'office_note';
     const isOrder = doc.doc_type === 'office_order';
     const isLeave = doc.doc_type === 'leave_application';
+    const isWeekly = doc.doc_type === 'weekly_report';
 
     let docTypeBanner = '';
     if (isMemo) docTypeBanner = '<div class="paper-subject" style="font-size:0.95rem; margin: 4px 0;">OFFICE MEMORANDUM</div>';
@@ -3301,62 +3762,127 @@ function renderDocumentPaperPreview(doc, fields) {
     else if (isOrder) docTypeBanner = '<div class="paper-subject" style="font-size:0.95rem; margin: 4px 0;">OFFICE ORDER</div>';
     else if (isLeave) docTypeBanner = '<div class="paper-subject" style="font-size:0.95rem; margin: 4px 0;">APPLICATION FOR LEAVE</div>';
 
-    let headerHtml = `
-        <div class="paper-header">
-            <div class="paper-org paper-editable" id="docPaperOrg" contenteditable="true" spellcheck="false" title="Click to edit organization">${escapeHtml(fields.organization || 'COLLEGE OF MILITARY ENGINEERING')}</div>
-            <div class="paper-sub paper-editable" id="docPaperSub" contenteditable="true" spellcheck="false" title="Click to edit subtitle">${escapeHtml(fields.sub_header || 'Dapodi, Pune – 411031 • Corps of Engineers')}</div>
-            ${docTypeBanner}
-            <div class="paper-divider"></div>
-        </div>
-    `;
-
-    let metaHtml = `
-        <div class="paper-meta-row">
-            <div style="display: flex; flex-direction: column; gap: 2px;">
-                <span id="docPaperTele" contenteditable="true" spellcheck="false" class="paper-editable" title="Click to edit Tele">${escapeHtml(fields.tele || 'Tele: 020-27146000/2204')}</span>
-                <span>Ref: <strong id="docPaperRef" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="Ref No." title="Click to edit Ref No">${escapeHtml(fields.reference_number || 'CME/CEW/2026/1104')}</strong></span>
-            </div>
-            <div style="display: flex; flex-direction: column; text-align: right; gap: 2px;">
-                <span id="docPaperWing" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="Wing / Department" title="Click to edit Wing">${escapeHtml(fields.from_department || 'Combat Engineering Wing')}</span>
-                <span id="docPaperStation" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="Station" title="Click to edit Station">${escapeHtml(fields.station || 'CME, Pune – 411031')}</span>
-                <span id="docPaperDate" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="Date" title="Click to edit Date">${escapeHtml(fields.date || 'Today')}</span>
-            </div>
-        </div>
-    `;
-
+    let headerHtml = '';
+    let metaHtml = '';
     let recipientHtml = '';
-    let toVal = fields.to_name || fields.to || '';
-    if (isLeave && !toVal.trim()) {
-        toVal = 'The Commandant,\nCollege of Military Engineering,\nDapodi, Pune – 411031';
-    }
-    recipientHtml = `
-        <div class="paper-to">
-            <strong>To,</strong><br>
-            <div id="docPaperTo" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="[Recipient Designation &amp; HQ Address]" title="Click to edit Addressee">${toVal.trim().length > 0 ? escapeHtml(toVal).replace(/\n/g, '<br/>') : ''}</div>
-        </div>
-    `;
+    let subjectHtml = '';
 
-    let subjectClean = fields.subject || fields.meeting_title || fields.title || '';
-    if (isLeave && !subjectClean.trim()) {
-        subjectClean = `APPLICATION FOR ${(fields.leave_type || 'CASUAL LEAVE').toUpperCase()}`;
-    }
-    subjectClean = subjectClean.replace(/key\s+points\s*:?/gi, '').replace(/^subject\s*:?/gi, '').trim();
+    if (isWeekly) {
+        const weeklyOrg = fields.organization || (LETTERHEAD_PRESETS.feme_scri ? LETTERHEAD_PRESETS.feme_scri.org : 'FAC OF ELECT & MECH ENGG (SCRI)');
+        const weeklyTele = String(fields.tele || window.USER_TELE || '7532').replace(/^Tele:\s*/i, '').trim();
+        const weeklyTo = fields.to_name || fields.to || window.USER_WEEKLY_TO || 'HQ FE&M';
+        const weeklyDate = fields.date || formatMilDateObj(new Date());
+        const weeklyHeading = formatWeeklyPeriodHeading(fields);
 
-    let subjectHtml = `
-        <div class="paper-subject" id="docPaperSubject">
-            <strong>SUBJECT:</strong> <u><span id="docPaperSubjectText" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="[OFFICIAL SUBJECT LINE]" title="Click to edit Subject">${escapeHtml(subjectClean.toUpperCase())}</span></u>
-        </div>
-    `;
+        headerHtml = `
+            <div class="paper-header" style="border-bottom: none; padding-bottom: 4px;">
+                <div style="text-align: left; font-size: 0.78rem; margin-bottom: 8px;">
+                    <span id="docPaperTele" contenteditable="true" spellcheck="false" class="paper-editable" title="Click to edit Tele">Tele: ${escapeHtml(weeklyTele)}</span>
+                </div>
+                <div style="text-align: center; font-weight: 700; text-decoration: underline; font-size: 0.96rem; margin-bottom: 10px;" class="paper-org paper-editable" id="docPaperOrg" contenteditable="true" spellcheck="false" title="Click to edit Wing Heading">${escapeHtml(weeklyOrg)}</div>
+            </div>
+        `;
+
+        metaHtml = `
+            <div class="paper-meta-row" style="margin-bottom: 10px;">
+                <div style="display: flex; flex-direction: column; gap: 2px;">
+                    <span>Ref: <strong id="docPaperRef" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="Ref No." title="Click to edit Ref No">${escapeHtml(fields.reference_number || 'CME/SCRI/WKLY/2026/01')}</strong></span>
+                </div>
+                <div style="display: flex; flex-direction: column; text-align: right; gap: 2px;">
+                    <span>dt <span id="docPaperDate" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="Date" title="Click to edit Date">${escapeHtml(weeklyDate)}</span></span>
+                </div>
+            </div>
+        `;
+
+        recipientHtml = `
+            <div class="paper-to" style="margin-bottom: 12px;">
+                <strong><div id="docPaperTo" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="[Addressee HQ]" title="Click to edit Addressee">${escapeHtml(weeklyTo).replace(/\n/g, '<br/>')}</div></strong>
+            </div>
+        `;
+
+        subjectHtml = `
+            <div class="paper-subject" id="docPaperSubject" style="text-align: center; margin: 12px 0;">
+                <strong><u><span id="docPaperSubjectText" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="[WEEKLY UPDATE HEADING]" title="Click to edit Weekly Update Heading">${escapeHtml(weeklyHeading)}</span></u></strong>
+            </div>
+        `;
+    } else {
+        headerHtml = `
+            <div class="paper-header">
+                <div class="paper-org paper-editable" id="docPaperOrg" contenteditable="true" spellcheck="false" title="Click to edit organization">${escapeHtml(fields.organization || 'COLLEGE OF MILITARY ENGINEERING')}</div>
+                <div class="paper-sub paper-editable" id="docPaperSub" contenteditable="true" spellcheck="false" title="Click to edit subtitle">${escapeHtml(fields.sub_header || 'Dapodi, Pune – 411031 • Corps of Engineers')}</div>
+                ${docTypeBanner}
+                <div class="paper-divider"></div>
+            </div>
+        `;
+
+        metaHtml = `
+            <div class="paper-meta-row">
+                <div style="display: flex; flex-direction: column; gap: 2px;">
+                    <span id="docPaperTele" contenteditable="true" spellcheck="false" class="paper-editable" title="Click to edit Tele">${escapeHtml(fields.tele || 'Tele: 020-27146000/2204')}</span>
+                    <span>Ref: <strong id="docPaperRef" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="Ref No." title="Click to edit Ref No">${escapeHtml(fields.reference_number || 'CME/CEW/2026/1104')}</strong></span>
+                </div>
+                <div style="display: flex; flex-direction: column; text-align: right; gap: 2px;">
+                    <span id="docPaperWing" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="Wing / Department" title="Click to edit Wing">${escapeHtml(fields.from_department || 'Combat Engineering Wing')}</span>
+                    <span id="docPaperStation" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="Station" title="Click to edit Station">${escapeHtml(fields.station || 'CME, Pune – 411031')}</span>
+                    <span id="docPaperDate" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="Date" title="Click to edit Date">${escapeHtml(fields.date || 'Today')}</span>
+                </div>
+            </div>
+        `;
+
+        let toVal = fields.to_name || fields.to || '';
+        if (isLeave && !toVal.trim()) {
+            toVal = 'The Commandant,\nCollege of Military Engineering,\nDapodi, Pune – 411031';
+        }
+        recipientHtml = `
+            <div class="paper-to">
+                <strong>To,</strong><br>
+                <div id="docPaperTo" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="[Recipient Designation &amp; HQ Address]" title="Click to edit Addressee">${toVal.trim().length > 0 ? escapeHtml(toVal).replace(/\n/g, '<br/>') : ''}</div>
+            </div>
+        `;
+
+        let subjectClean = fields.subject || fields.meeting_title || fields.title || '';
+        if (isLeave && !subjectClean.trim()) {
+            subjectClean = `APPLICATION FOR ${(fields.leave_type || 'CASUAL LEAVE').toUpperCase()}`;
+        }
+        subjectClean = subjectClean.replace(/key\s+points\s*:?/gi, '').replace(/^subject\s*:?/gi, '').trim();
+
+        subjectHtml = `
+            <div class="paper-subject" id="docPaperSubject">
+                <strong>SUBJECT:</strong> <u><span id="docPaperSubjectText" contenteditable="true" spellcheck="false" class="paper-editable" placeholder="[OFFICIAL SUBJECT LINE]" title="Click to edit Subject">${escapeHtml(subjectClean.toUpperCase())}</span></u>
+            </div>
+        `;
+    }
 
     const hasContent = Boolean(doc && doc.generated_content && doc.generated_content.trim().length > 0);
 
     let paragraphsHtml = '';
     if (hasContent) {
-        paragraphsHtml = (doc.generated_content || '').split('\n')
-            .map(p => p.trim())
-            .filter(p => p.length > 0)
-            .map(p => `<p class="paper-para">${escapeHtml(p)}</p>`)
-            .join('');
+        if (isWeekly) {
+            paragraphsHtml = renderWeeklyParagraphHtml(doc.generated_content);
+        } else {
+            paragraphsHtml = (doc.generated_content || '').split('\n')
+                .map(p => p.trim())
+                .filter(p => p.length > 0)
+                .map(p => `<p class="paper-para">${escapeHtml(p)}</p>`)
+                .join('');
+        }
+    } else if (isWeekly) {
+        paragraphsHtml = `
+            <div class="paper-draft-placeholder">
+                <div class="placeholder-watermark">
+                    <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                        <line x1="16" y1="2" x2="16" y2="6"></line>
+                        <line x1="8" y1="2" x2="8" y2="6"></line>
+                        <line x1="3" y1="10" x2="21" y2="10"></line>
+                    </svg>
+                    <div class="placeholder-title">Commander's Weekly Update Ready</div>
+                    <div class="placeholder-sub">
+                        All fields are optional. Pick a reporting period, add updates or insert section templates on the left, then click <strong>"Generate Document"</strong>.
+                    </div>
+                </div>
+            </div>
+        `;
     } else {
         paragraphsHtml = `
             <div class="paper-draft-placeholder">
@@ -4072,6 +4598,10 @@ function openProfileSettingsModal(e) {
     const appInput = document.getElementById('profAppointment');
     const authInput = document.getElementById('profAuthority');
     const deptInput = document.getElementById('profDepartment');
+    const lhInput = document.getElementById('profLetterhead');
+    const unitInput = document.getElementById('profUnitCode');
+    const weeklyToInput = document.getElementById('profWeeklyTo');
+    const teleInput = document.getElementById('profTele');
     const empInput = document.getElementById('profEmployeeId');
     const msgEl = document.getElementById('profSaveMessage');
 
@@ -4081,6 +4611,10 @@ function openProfileSettingsModal(e) {
     if (appInput) appInput.value = window.USER_APPOINTMENT || '';
     if (authInput) authInput.value = window.USER_AUTHORITY || '';
     if (deptInput) deptInput.value = window.USER_DEPT || 'Combat Engineering Wing';
+    if (lhInput) lhInput.value = window.USER_LETTERHEAD || '';
+    if (unitInput) unitInput.value = window.USER_UNIT_CODE || '';
+    if (weeklyToInput) weeklyToInput.value = window.USER_WEEKLY_TO || '';
+    if (teleInput) teleInput.value = window.USER_TELE || '';
     if (empInput) empInput.value = window.USER_EMP_ID || '';
     if (msgEl) msgEl.style.display = 'none';
 
@@ -4105,6 +4639,10 @@ async function handleSaveProfileSettings() {
     const appInput = document.getElementById('profAppointment');
     const authInput = document.getElementById('profAuthority');
     const deptInput = document.getElementById('profDepartment');
+    const lhInput = document.getElementById('profLetterhead');
+    const unitInput = document.getElementById('profUnitCode');
+    const weeklyToInput = document.getElementById('profWeeklyTo');
+    const teleInput = document.getElementById('profTele');
     const empInput = document.getElementById('profEmployeeId');
     const sigRadio = document.querySelector('input[name="profSigStyle"]:checked');
     const msgEl = document.getElementById('profSaveMessage');
@@ -4117,6 +4655,10 @@ async function handleSaveProfileSettings() {
         appointment: appInput ? appInput.value.trim() : '',
         authority: authInput ? authInput.value.trim() : '',
         department: deptInput ? deptInput.value.trim() : 'Combat Engineering Wing',
+        default_letterhead: lhInput ? lhInput.value.trim() : '',
+        default_unit_code: unitInput ? unitInput.value.trim() : '',
+        default_weekly_to: weeklyToInput ? weeklyToInput.value.trim() : '',
+        default_tele: teleInput ? teleInput.value.trim() : '',
         employee_id: empInput ? empInput.value.trim() : '',
         signature_style: sigRadio ? sigRadio.value : 'military'
     };
@@ -4143,6 +4685,10 @@ async function handleSaveProfileSettings() {
             window.USER_APPOINTMENT = prof.appointment;
             window.USER_AUTHORITY = prof.authority;
             window.USER_DEPT = prof.department;
+            window.USER_LETTERHEAD = prof.default_letterhead || '';
+            window.USER_UNIT_CODE = prof.default_unit_code || '';
+            window.USER_WEEKLY_TO = prof.default_weekly_to || '';
+            window.USER_TELE = prof.default_tele || '';
             window.USER_EMP_ID = prof.employee_id;
             window.USER_SIG_STYLE = prof.signature_style;
             currentPreviewSigStyle = prof.signature_style || 'military';

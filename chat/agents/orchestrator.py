@@ -47,6 +47,9 @@ def _clean_title_candidate(text, max_len=80):
 def suggest_document_title(doc_type, fields, generated_text=''):
     """Derive a meaningful document title from fields or generated content."""
     fields = fields or {}
+    if doc_type == 'weekly_report':
+        from ..document_engine.presets import build_weekly_heading
+        return build_weekly_heading(fields)
     for key in ('subject', 'meeting_title', 'title'):
         cand = _clean_title_candidate(fields.get(key))
         if cand:
@@ -139,6 +142,23 @@ def start_document_session(user, doc_type, initial_message=''):
         'reference_number': ref_number,
         'date': date_str,
     }
+    if sender_info.get('default_letterhead'):
+        collected['letterhead_preset'] = sender_info['default_letterhead']
+    if sender_info.get('default_tele'):
+        collected['tele'] = sender_info['default_tele']
+
+    if doc_type == 'weekly_report':
+        from ..document_engine.presets import compute_reporting_period_dates, LETTERHEAD_PRESETS
+        from_dt, to_dt = compute_reporting_period_dates(ref_date=date_str)
+        collected['reporting_period'] = 'Current Week (Last 7 Days)'
+        collected['from_date'] = from_dt
+        collected['to_date'] = to_dt
+        collected['to_name'] = sender_info.get('default_weekly_to') or 'HQ FE&M'
+        lh_preset = LETTERHEAD_PRESETS.get(collected.get('letterhead_preset', ''), {})
+        collected['unit_code'] = sender_info.get('default_unit_code') or lh_preset.get('unit_code') or 'SCRI'
+        if not collected.get('tele') and lh_preset.get('tele'):
+            collected['tele'] = lh_preset['tele']
+        collected['closing_note'] = 'For your info & necessary action pl.'
 
     if initial_message:
         extracted = extract_fields_from_message(initial_message, doc_type)
@@ -292,32 +312,17 @@ def _extract_parameter_updates(instruction, fields):
         updated['date'] = date_match.group(1).title()
 
     # 2. Letterhead / Formation update
-    if any(k in inst_lower for k in ['combat engineering', 'fce']):
-        updated['letterhead_preset'] = 'fce'
-        updated['organization'] = 'FACULTY OF COMBAT ENGINEERING'
-        updated['sub_header'] = 'College of Military Engineering, Dapodi, Pune – 411031'
-        updated['from_department'] = 'Faculty of Combat Engineering'
-    elif any(k in inst_lower for k in ['elec & mech', 'feme', 'electrical and mechanical']):
-        updated['letterhead_preset'] = 'feme'
-        updated['organization'] = 'FACULTY OF ELEC & MECH ENGINEERING'
-        updated['sub_header'] = 'College of Military Engineering, Dapodi, Pune – 411031'
-        updated['from_department'] = 'Faculty of Electrical & Mechanical Engineering'
-    elif any(k in inst_lower for k in ['cadets training wing', 'ctw']):
-        updated['letterhead_preset'] = 'ctw'
-        updated['organization'] = 'CADETS TRAINING WING'
-        updated['sub_header'] = 'College of Military Engineering, Dapodi, Pune – 411031'
-        updated['from_department'] = 'Cadets Training Wing'
-    elif any(k in inst_lower for k in ['information technology', 'cme-it', 'it wing']):
-        updated['letterhead_preset'] = 'cme_it'
-        updated['organization'] = 'FACULTY OF INFORMATION TECHNOLOGY'
-        updated['sub_header'] = 'College of Military Engineering, Dapodi, Pune – 411031'
-        updated['from_department'] = 'Faculty of Information Technology'
-    elif any(k in inst_lower for k in ['hq cme', 'headquarters cme', 'headquarters']):
-        updated['letterhead_preset'] = 'hq_cme'
-        updated['organization'] = 'COLLEGE OF MILITARY ENGINEERING'
-        updated['sub_header'] = 'Dapodi, Pune - 411031 | Corps of Engineers'
-        updated['from_department'] = 'Headquarters'
-    else:
+    from ..document_engine.presets import LETTERHEAD_PRESETS
+    matched_lh = False
+    for preset_key, preset_data in LETTERHEAD_PRESETS.items():
+        if any(k in inst_lower for k in preset_data.get('keywords', [])):
+            updated['letterhead_preset'] = preset_key
+            updated['organization'] = preset_data['org']
+            updated['sub_header'] = preset_data['sub']
+            updated['from_department'] = preset_data['dept']
+            matched_lh = True
+            break
+    if not matched_lh:
         lh_match = re.search(r'(?:change|set|update)\s+(?:the\s+)?letterhead\s+(?:to\s+)?(.+)', instruction, flags=re.IGNORECASE)
         if lh_match:
             custom_lh = lh_match.group(1).strip().rstrip('.')

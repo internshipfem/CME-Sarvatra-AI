@@ -334,6 +334,23 @@
                                     </div>
                                     <span class="doc-card-action">Draft →</span>
                                 </div>
+
+                                <div class="doc-type-card" onclick="startDocumentCreation('weekly_report')">
+                                    <div class="doc-card-icon">
+                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                                            <line x1="8" y1="2" x2="8" y2="6"></line>
+                                            <line x1="16" y1="2" x2="16" y2="6"></line>
+                                            <line x1="7" y1="12" x2="17" y2="12"></line>
+                                            <line x1="7" y1="16" x2="13" y2="16"></line>
+                                        </svg>
+                                    </div>
+                                    <div class="doc-card-content">
+                                        <div class="doc-card-title">Weekly Report</div>
+                                        <div class="doc-card-desc">Commander weekly updates, visits, IR&amp;D projects &amp; trials</div>
+                                    </div>
+                                    <span class="doc-card-action">Draft →</span>
+                                </div>
                             </div>
                         </div>
 
@@ -551,6 +568,7 @@
                 <button type="button" class="pill-btn" data-type="office_order" onclick="switchModalDocType('office_order')">Office Order</button>
                 <button type="button" class="pill-btn" data-type="technical_report" onclick="switchModalDocType('technical_report')">Technical Report</button>
                 <button type="button" class="pill-btn" data-type="leave_application" onclick="switchModalDocType('leave_application')">Leave Application</button>
+                <button type="button" class="pill-btn" data-type="weekly_report" onclick="switchModalDocType('weekly_report')">Weekly Report</button>
             </div>
 
             <div style="display: flex; align-items: center; gap: 8px;">
@@ -670,11 +688,9 @@
                                     <span style="font-size: 0.65rem; color: #38bdf8;">Dynamic</span>
                                 </label>
                                 <select id="doc_field_letterhead_preset" class="form-control" style="background:#0f172a; border-color:#334155; color:#f8fafc;" onchange="onLetterheadPresetChanged(this.value)">
-                                    <option value="hq_cme">HQ CME Dapodi (Command Standard)</option>
-                                    <option value="fce">Faculty of Combat Engineering (FCE)</option>
-                                    <option value="feme">Faculty of Elec &amp; Mech Engineering (FEME)</option>
-                                    <option value="ctw">Cadets Training Wing (CTW)</option>
-                                    <option value="cme_it">Faculty of Information Technology (CME-IT)</option>
+                                    {% for key, item in presets.letterheads.items %}
+                                        <option value="{{ key }}" {% if key == default_letterhead %}selected{% endif %}>{{ item.label }}</option>
+                                    {% endfor %}
                                     <option value="custom">Custom Formation / Unit...</option>
                                 </select>
                             </div>
@@ -706,21 +722,21 @@
                                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
                                         <div class="form-group">
                                             <label class="form-label" style="font-size: 0.72rem; color: #94a3b8; text-transform: uppercase;">Rank</label>
-                                            <input type="text" id="doc_field_from_rank" name="from_rank" class="form-control" placeholder="e.g. Major, Colonel, etc." />
+                                            <input type="text" id="doc_field_from_rank" name="from_rank" class="form-control" list="militaryRanksList" placeholder="e.g. Major, Colonel, etc." />
                                         </div>
                                         <div class="form-group">
                                             <label class="form-label" style="font-size: 0.72rem; color: #94a3b8; text-transform: uppercase;">Appointment / Role</label>
-                                            <input type="text" id="doc_field_from_appointment" name="from_appointment" class="form-control" placeholder="e.g. Adjutant, SO-1, OC" />
+                                            <input type="text" id="doc_field_from_appointment" name="from_appointment" class="form-control" list="appointmentList" placeholder="e.g. OIC, SCRI, Adjutant" />
                                         </div>
                                     </div>
                                     <div class="form-group" style="margin-bottom: 8px;">
                                         <label class="form-label" style="font-size: 0.72rem; color: #94a3b8; text-transform: uppercase;">Authority ("For" line)</label>
-                                        <input type="text" id="doc_field_from_authority" name="from_authority" class="form-control" placeholder="e.g. for Commandant CME (leave blank if self)" />
+                                        <input type="text" id="doc_field_from_authority" name="from_authority" class="form-control" list="authorityList" placeholder="e.g. For Cdr / for Commandant CME" />
                                     </div>
                                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
                                         <div class="form-group">
                                             <label class="form-label" style="font-size: 0.72rem; color: #94a3b8; text-transform: uppercase;">Department / Wing</label>
-                                            <input type="text" id="doc_field_from_department" name="from_department" class="form-control" placeholder="e.g. Combat Engineering Wing" />
+                                            <input type="text" id="doc_field_from_department" name="from_department" class="form-control" list="departmentList" placeholder="e.g. Combat Engineering Wing" />
                                         </div>
                                         <div class="form-group">
                                             <label class="form-label" style="font-size: 0.72rem; color: #94a3b8; text-transform: uppercase;">Station / Location</label>
@@ -993,7 +1009,7 @@
 
 <!-- Officer Profile & Digital Signature Settings Modal -->
 <div class="sec-modal-overlay" id="profileSettingsModal" style="display: none;" onclick="if(event.target === this) closeProfileSettingsModal();">
-    <div class="sec-modal-dialog" style="max-width: 520px; width: 95%;">
+    <div class="sec-modal-dialog" style="max-width: 540px; width: 95%; max-height: 90vh; overflow-y: auto;">
         <div class="sec-modal-header">
             <div class="sec-modal-title-wrap">
                 <div class="sec-badge-icon" style="background: rgba(37,99,235,0.2); color: #60a5fa;">
@@ -1028,37 +1044,72 @@
                         <label class="sec-label">Military Rank</label>
                         <input type="text" id="profRank" class="sec-input" value="{{ rank }}" placeholder="e.g. Captain, Major, Colonel" list="militaryRanksList" />
                         <datalist id="militaryRanksList">
-                            <option value="Lieutenant">
-                            <option value="Captain">
-                            <option value="Major">
-                            <option value="Lt Colonel">
-                            <option value="Colonel">
-                            <option value="Brigadier">
-                            <option value="Major General">
-                            <option value="Lt General">
-                            <option value="General">
-                            <option value="Scientist / Officer">
+                            {% for r in presets.ranks %}<option value="{{ r }}">{% endfor %}
+                        </datalist>
+                        <datalist id="appointmentList">
+                            {% for a in presets.appointments %}<option value="{{ a }}">{% endfor %}
+                        </datalist>
+                        <datalist id="authorityList">
+                            {% for auth in presets.authorities %}<option value="{{ auth }}">{% endfor %}
+                        </datalist>
+                        <datalist id="departmentList">
+                            {% for dept in presets.departments %}<option value="{{ dept }}">{% endfor %}
+                        </datalist>
+                        <datalist id="unitCodeList">
+                            {% for uc in presets.unit_codes %}<option value="{{ uc }}">{% endfor %}
+                        </datalist>
+                        <datalist id="weeklyAddresseeList">
+                            {% for addr in presets.weekly_addressees %}<option value="{{ addr }}">{% endfor %}
+                        </datalist>
+                        <datalist id="telePresetList">
+                            {% for t in presets.teles %}<option value="{{ t }}">{% endfor %}
                         </datalist>
                     </div>
                     <div class="sec-form-group">
                         <label class="sec-label">Appointment / Role</label>
-                        <input type="text" id="profAppointment" class="sec-input" value="{{ appointment }}" placeholder="e.g. Adjutant, Officer Commanding, SO-1" />
+                        <input type="text" id="profAppointment" class="sec-input" value="{{ appointment }}" list="appointmentList" placeholder="e.g. OIC, SCRI, Adjutant, SO-1" />
                     </div>
                 </div>
 
                 <div class="sec-form-group">
                     <label class="sec-label">Authority ("For" line)</label>
-                    <input type="text" id="profAuthority" class="sec-input" value="{{ authority }}" placeholder="e.g. for Commandant CME (leave blank if self-signing)" />
+                    <input type="text" id="profAuthority" class="sec-input" value="{{ authority }}" list="authorityList" placeholder="e.g. For Cdr / for Commandant CME (leave blank if self-signing)" />
                 </div>
 
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
                     <div class="sec-form-group">
                         <label class="sec-label">Department / Wing</label>
-                        <input type="text" id="profDepartment" class="sec-input" value="{{ department }}" placeholder="Combat Engineering Wing" />
+                        <input type="text" id="profDepartment" class="sec-input" value="{{ department }}" list="departmentList" placeholder="Combat Engineering Wing" />
                     </div>
                     <div class="sec-form-group">
                         <label class="sec-label">Service No / ID</label>
                         <input type="text" id="profEmployeeId" class="sec-input" value="{{ employee_id }}" placeholder="e.g. IC-78901A" />
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                    <div class="sec-form-group">
+                        <label class="sec-label">Default Station Letterhead</label>
+                        <select id="profLetterhead" class="sec-input">
+                            {% for key, item in presets.letterheads.items %}
+                                <option value="{{ key }}" {% if key == default_letterhead %}selected{% endif %}>{{ item.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="sec-form-group">
+                        <label class="sec-label">Default Unit / Cell Code</label>
+                        <input type="text" id="profUnitCode" class="sec-input" value="{{ default_unit_code }}" list="unitCodeList" placeholder="e.g. SCRI, FCE, HQ CME" />
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                    <div class="sec-form-group">
+                        <label class="sec-label">Default Weekly Addressee</label>
+                        <input type="text" id="profWeeklyTo" class="sec-input" value="{{ default_weekly_to }}" list="weeklyAddresseeList" placeholder="e.g. HQ FE&M" />
+                    </div>
+                    <div class="sec-form-group">
+                        <label class="sec-label">Default Tele / Intercom</label>
+                        <input type="text" id="profTele" class="sec-input" value="{{ default_tele }}" list="telePresetList" placeholder="e.g. 7532" />
                     </div>
                 </div>
 
@@ -1246,10 +1297,15 @@
     window.USER_AUTHORITY = "{{ authority }}";
     window.USER_SIG_STYLE = "{{ signature_style|default:'military' }}";
     window.USER_SIG_TEXT = "{{ signature_text }}";
+    window.USER_LETTERHEAD = "{{ default_letterhead|default:'hq_cme'|escapejs }}";
+    window.USER_UNIT_CODE = "{{ default_unit_code|escapejs }}";
+    window.USER_WEEKLY_TO = "{{ default_weekly_to|default:'HQ FE&M'|escapejs }}";
+    window.USER_TELE = "{{ default_tele|escapejs }}";
 </script>
+{{ presets|json_script:"sarvatra-presets" }}
 {% endblock %}
 
 {% block extra_js %}
-<script src="{% static 'js/nas-search.js' %}?v=3.9.4"></script>
-<script src="{% static 'js/chat.js' %}?v=3.9.4"></script>
+<script src="{% static 'js/nas-search.js' %}?v=3.9.5"></script>
+<script src="{% static 'js/chat.js' %}?v=3.9.7"></script>
 {% endblock %}

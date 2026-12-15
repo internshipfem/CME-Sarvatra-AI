@@ -108,6 +108,22 @@ CONTENT_PROMPTS = {
         "4. It is requested that leave may kindly be sanctioned.\n\n"
         "Now write a formal leave application following this style exactly."
     ),
+    'weekly_report': (
+        "Write the body paragraphs for an Indian Army Weekly Update / Weekly Report for the Commander.\n\n"
+        "Unit/Cell: {unit_code}\n"
+        "Period: {from_date} to {to_date}\n"
+        "Primary Focus: {report_category}\n"
+        "Key Updates / Activities:\n{key_points}\n\n"
+        "Example of correct Indian Army SCRI Weekly Update style:\n"
+        "1. Weekly update of SCRI given in succeeding paras.\n"
+        "2. Vis. Dy Comdt CME visited SCRI Labs on 04 Dec 2026 to review ongoing IR&D projects.\n"
+        "3. IR&D Projects.\n"
+        "3.1 Composite Modular Ramp (CMR). Preliminary trials were carried out at ITA Ground on 08 Dec 2026.\n"
+        "3.2 Reactive Anti-Tank System (RATS). A team from M/s Combat Robotics visited SCRI on 08 Dec 2026 to discuss progress.\n"
+        "4. For your info & necessary action pl.\n\n"
+        "Now write crisp, factual, hierarchically numbered paragraphs (1., 2., 3., 3.1, 3.2) "
+        "with short topic lead-ins matching this exact Staff Duties style."
+    ),
 }
 
 REVISION_PROMPT = (

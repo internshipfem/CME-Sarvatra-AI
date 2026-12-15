@@ -164,6 +164,66 @@ def generate_fallback_paragraphs(doc_type, fields):
             "4. In view of the above, it is requested that necessary sanction for the aforementioned leave may kindly be accorded, please."
         )
 
+    elif doc_type == 'weekly_report':
+        from ..document_engine.presets import resolve_unit_code
+        unit = resolve_unit_code(fields)
+        category = (fields.get('report_category') or '').strip()
+        paragraphs.append(f"1. Weekly update of {unit} given in succeeding paras.")
+
+        raw_lines = [ln.strip() for ln in (key_points or '').splitlines() if ln.strip()]
+        top_idx = 2
+        if raw_lines:
+            has_explicit_sub = any(re.match(r'^\d+\.\d+', ln) for ln in raw_lines)
+            if has_explicit_sub:
+                max_top = 1
+                for ln in raw_lines:
+                    m_top = re.match(r'^(\d+)(?:\.\d+)*\.?\s+', ln)
+                    if m_top:
+                        max_top = max(max_top, int(m_top.group(1)))
+                    paragraphs.append(ln)
+                top_idx = max_top + 1
+            else:
+                for ln in raw_lines:
+                    clean_ln = re.sub(r'^(?:\d+\.?|[-*•])\s*', '', ln).strip()
+                    if not clean_ln:
+                        continue
+                    if '.' in clean_ln and len(clean_ln.split('.')[0].split()) <= 6:
+                        paragraphs.append(f"{top_idx}. {clean_ln}")
+                    else:
+                        paragraphs.append(f"{top_idx}. {naturalize_military_sentence(clean_ln)}")
+                    top_idx += 1
+        else:
+            cat_lower = category.lower()
+            if 'ir&d' in cat_lower or 'project' in cat_lower or 'trial' in cat_lower:
+                paragraphs.append(f"{top_idx}. IR&D Projects.")
+                paragraphs.append(f"{top_idx}.1 [Project Name]. Preliminary trials and technical evaluation progress recorded during the reporting period.")
+                paragraphs.append(f"{top_idx}.2 [Follow-up Case]. Case file forwarded to competent authority for further sanction.")
+                top_idx += 1
+            elif 'visit' in cat_lower:
+                paragraphs.append(f"{top_idx}. Vis. [Visitor Rank & Name / Industry Reps] visited {unit} Labs for technical discussion and review of ongoing projects.")
+                top_idx += 1
+            elif 'intern' in cat_lower or 'course' in cat_lower:
+                paragraphs.append(f"{top_idx}. Internship / Courses. Selection and project review of ongoing academic internship batch conducted as per schedule.")
+                top_idx += 1
+            elif 'vc' in cat_lower or 'seminar' in cat_lower:
+                paragraphs.append(f"{top_idx}. VC / Briefings. Video conference held with stakeholders to review trial directives and project deliverables.")
+                top_idx += 1
+            elif 'training' in cat_lower or 'mes' in cat_lower:
+                paragraphs.append(f"{top_idx}. Training & Works. Scheduled training exercises and maintenance works progressed as planned.")
+                top_idx += 1
+            else:
+                paragraphs.append(f"{top_idx}. Vis. [Details of command / industry visits during the reporting week].")
+                top_idx += 1
+                paragraphs.append(f"{top_idx}. IR&D Projects.")
+                paragraphs.append(f"{top_idx}.1 [Project Name]. [Current trial, prototype, or case file progress].")
+                top_idx += 1
+                paragraphs.append(f"{top_idx}. Internship / VC. [Summary of conferences, courses, or internship updates].")
+                top_idx += 1
+
+        closing = str(fields.get('closing_note') or 'For your info & necessary action pl.').strip()
+        if closing and not closing.lower().startswith(('none', 'omit')):
+            paragraphs.append(f"{top_idx}. {closing}")
+
     else:
         # Default / Office Order / Technical Report
         paragraphs.append(

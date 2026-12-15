@@ -528,3 +528,190 @@ class AirGappedAssetAndFallbackTests(TestCase):
         self.assertEqual(done_resp.status_code, 200)
         self.assertEqual(done_resp.json()['pending'], False)
         self.assertEqual(done_resp.json()['content'], 'Full saved Gandhi biography.')
+
+
+class WeeklyReportTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='weekly_tester', first_name='Rajesh', last_name='Sharma')
+        self.client.force_login(self.user)
+
+    def test_intent_detection_and_zero_required_fields(self):
+        from .agents.keyword_detector import detect_document_type
+        from .agents.orchestrator import start_document_session
+
+        detected, confidence = detect_document_type(
+            'Prepare weekly update for Cdr HQ FE&M on SCRI visits and IR&D projects'
+        )
+        self.assertEqual(detected, 'weekly_report')
+        self.assertGreater(confidence, 0.0)
+
+        session = start_document_session(
+            self.user,
+            doc_type='weekly_report',
+            initial_message='weekly update for Cdr HQ FE&M',
+        )
+        self.assertEqual(session['doc_type'], 'weekly_report')
+        self.assertEqual(session['missing_fields'], [])
+        self.assertTrue(session['ready'])
+
+    def test_profile_weekly_defaults_persist_and_populate_session(self):
+        from .models import UserProfile
+        from .agents.orchestrator import start_document_session
+
+        resp = self.client.post(
+            '/api/profile/update/',
+            data=json.dumps({
+                'first_name': 'Rajesh',
+                'last_name': 'Sharma',
+                'rank': 'Colonel',
+                'appointment': 'OIC, SCRI',
+                'authority': 'For Cdr',
+                'department': 'FAC OF ELECT & MECH ENGG (SCRI)',
+                'default_letterhead': 'feme_scri',
+                'default_unit_code': 'SCRI',
+                'default_weekly_to': 'HQ FE&M',
+                'default_tele': '7532',
+                'employee_id': 'IC-55123',
+                'signature_style': 'military',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body['status'], 'ok')
+        self.assertEqual(body['profile']['default_letterhead'], 'feme_scri')
+        self.assertEqual(body['profile']['default_unit_code'], 'SCRI')
+        self.assertEqual(body['profile']['default_weekly_to'], 'HQ FE&M')
+        self.assertEqual(body['profile']['default_tele'], '7532')
+
+        prof = UserProfile.objects.get(user=self.user)
+        self.assertEqual(prof.default_unit_code, 'SCRI')
+
+        session = start_document_session(self.user, doc_type='weekly_report', initial_message='')
+        auto = session['collected_fields']
+        self.assertEqual(auto['letterhead_preset'], 'feme_scri')
+        self.assertEqual(auto['unit_code'], 'SCRI')
+        self.assertEqual(auto['to_name'], 'HQ FE&M')
+        self.assertEqual(auto['tele'], '7532')
+
+    def test_zero_field_generation_docx_pdf_fallback_encryption_edit_and_revise(self):
+        import io
+        import os
+        import docx
+        from PyPDF2 import PdfReader
+        from .models import GeneratedDocument
+
+        # 1. Zero-field generation (all fields optional)
+        gen_empty = self.client.post(
+            '/api/agent/generate/',
+            data=json.dumps({'doc_type': 'weekly_report', 'collected_fields': {}}),
+            content_type='application/json',
+        )
+        self.assertEqual(gen_empty.status_code, 200)
+        empty_doc = gen_empty.json()['document']
+        self.assertEqual(empty_doc['doc_type'], 'weekly_report')
+        self.assertIn('WEEKLY UPDATE', empty_doc['title'].upper())
+        empty_record = GeneratedDocument.objects.get(id=empty_doc['document_id'])
+        self.addCleanup(lambda p=empty_record.file.path: os.path.exists(p) and os.remove(p))
+        self.assertTrue(os.path.exists(empty_record.file.path))
+
+        # 2. Hierarchical content generation + DOCX XML verification
+        gen_hier = self.client.post(
+            '/api/agent/generate/',
+            data=json.dumps({
+                'doc_type': 'weekly_report',
+                'collected_fields': {
+                    'letterhead_preset': 'feme_scri',
+                    'unit_code': 'SCRI',
+                    'to_name': 'HQ FE&M',
+                    'tele': '7532',
+                    'from_date': '08 Dec 2026',
+                    'to_date': '15 Dec 2026',
+                    'from_name': 'Rajesh Sharma',
+                    'from_rank': 'Colonel',
+                    'from_appointment': 'OIC, SCRI',
+                    'from_authority': 'For Cdr',
+                    'key_points': (
+                        '1. Visits: Delegation from DIAT Pune visited SCRI on 10 Dec 2026.\n'
+                        '2. IR&D Projects: Ongoing field evaluation of tactical bridge sensors.\n'
+                        '2.1 Field Trials: Conducted calibration trials at CME range.\n'
+                        '2.1.1 Telemetry Check: Verified encrypted radio link at 2.4 km.\n'
+                        '(a) Nodal Officers: Representatives from FE&M and SCRI attended.'
+                    ),
+                },
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(gen_hier.status_code, 200)
+        hier_id = gen_hier.json()['document']['document_id']
+        hier_record = GeneratedDocument.objects.get(id=hier_id)
+        self.addCleanup(lambda p=hier_record.file.path: os.path.exists(p) and os.remove(p))
+
+        parsed_doc = docx.Document(hier_record.file.path)
+        para_texts = [p.text.strip() for p in parsed_doc.paragraphs if p.text.strip()]
+        self.assertTrue(any('WEEKLY UPDATE SCRI: FROM 08 DEC TO 15 DEC 26' in t for t in para_texts))
+
+        sub_2_1 = next(p for p in parsed_doc.paragraphs if p.text.strip().startswith('2.1 '))
+        sub_2_1_1 = next(p for p in parsed_doc.paragraphs if p.text.strip().startswith('2.1.1 '))
+        self.assertIsNotNone(sub_2_1.paragraph_format.left_indent)
+        self.assertIsNotNone(sub_2_1_1.paragraph_format.left_indent)
+        self.assertGreater(sub_2_1_1.paragraph_format.left_indent, sub_2_1.paragraph_format.left_indent)
+        self.assertTrue(any(r.bold for r in sub_2_1.runs if 'Field Trials:' in r.text or '2.1' in r.text))
+
+        # 3. PyMuPDF PDF export
+        pdf_ok = self.client.get(f'/api/documents/{hier_id}/pdf/?preview=1')
+        self.assertEqual(pdf_ok.status_code, 200)
+        self.assertTrue(pdf_ok.content.startswith(b'%PDF-'))
+
+        # 4. Pure-Python PDF fallback (without PyMuPDF)
+        with patch('chat.document_engine.pdf_builder.fitz', None):
+            pdf_fallback = self.client.get(f'/api/documents/{hier_id}/pdf/?preview=1')
+        self.assertEqual(pdf_fallback.status_code, 200)
+        self.assertTrue(pdf_fallback.content.startswith(b'%PDF-'))
+
+        # 5. Encrypted PDF export
+        pdf_enc = self.client.get(f'/api/documents/{hier_id}/pdf/?passcode=1234')
+        self.assertEqual(pdf_enc.status_code, 200)
+        reader = PdfReader(io.BytesIO(pdf_enc.content))
+        self.assertTrue(reader.is_encrypted)
+        self.assertEqual(reader.decrypt('1234'), 1)
+
+        # 6. Edit endpoint & offline Revise endpoint
+        edit_resp = self.client.post(
+            f'/api/documents/{hier_id}/update-text/',
+            data=json.dumps({
+                'content': '1. Visits: Updated inspection summary for HQ FE&M.',
+                'fields': {'unit_code': 'SCRI', 'tele': '7532'},
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(edit_resp.status_code, 200)
+        hier_record.refresh_from_db()
+        self.assertIn('Updated inspection summary', hier_record.generated_content)
+
+        with patch('chat.agents.content_generator.ollama_client.check_health', return_value=False):
+            revise_resp = self.client.post(
+                f'/api/agent/revise/{hier_id}/',
+                data=json.dumps({'comment': 'Add brief note on upcoming industry webinar'}),
+                content_type='application/json',
+            )
+        self.assertEqual(revise_resp.status_code, 200)
+        self.assertTrue(revise_resp.json()['document']['generated_content'])
+
+    def test_chat_home_renders_weekly_report_ui_and_presets(self):
+        resp = self.client.get('/')
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+        self.assertIn("startDocumentCreation('weekly_report')", html)
+        self.assertIn('data-type="weekly_report"', html)
+        self.assertIn('id="sarvatra-presets"', html)
+        self.assertIn('id="profLetterhead"', html)
+        self.assertIn('id="profUnitCode"', html)
+        self.assertIn('id="profWeeklyTo"', html)
+        self.assertIn('id="profTele"', html)
+        self.assertIn('feme_scri', html)
+
+        types_resp = self.client.get('/api/templates/')
+        self.assertEqual(types_resp.status_code, 200)
+        weekly_meta = next(t for t in types_resp.json()['document_types'] if t['type'] == 'weekly_report')
+        self.assertEqual(weekly_meta['required_fields'], {})

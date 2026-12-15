@@ -14,6 +14,10 @@ class UserProfile(models.Model):
     authority = models.CharField(max_length=100, blank=True, default='')
     signature_style = models.CharField(max_length=50, blank=True, default='military')
     signature_text = models.CharField(max_length=100, blank=True, default='')
+    default_letterhead = models.CharField(max_length=50, blank=True, default='hq_cme')
+    default_unit_code = models.CharField(max_length=50, blank=True, default='')
+    default_weekly_to = models.CharField(max_length=100, blank=True, default='HQ FE&M')
+    default_tele = models.CharField(max_length=50, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):

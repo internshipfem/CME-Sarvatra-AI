@@ -13,6 +13,7 @@ from .templates.extended_templates import (
     build_technical_report,
 )
 from .templates.leave_application import build_leave_application
+from .templates.weekly_report import build_weekly_report
 
 BUILDERS = {
     'formal_letter': build_formal_letter,
@@ -22,6 +23,7 @@ BUILDERS = {
     'office_order': build_office_order,
     'technical_report': build_technical_report,
     'leave_application': build_leave_application,
+    'weekly_report': build_weekly_report,
 }
 
 
