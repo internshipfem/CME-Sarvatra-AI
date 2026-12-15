@@ -12,10 +12,12 @@ from datetime import datetime
 from django.core.files.base import ContentFile
 
 from ..models import GeneratedDocument
+from ..field_suggestions import resolve_fields_against_suggestions
 from .keyword_detector import detect_document_type, DOCUMENT_TYPE_LABELS
 from .field_extractor import (
     auto_fill_sender,
     extract_fields_from_message,
+    parse_natural_prompt_to_fields,
     check_missing_fields,
     get_required_fields,
     get_optional_fields,
@@ -210,7 +212,37 @@ def create_document(user, session_data, model_name=None, conversation=None):
     Full document creation: LLM generates content → python-docx builds DOCX → saves to DB.
     """
     doc_type = session_data['doc_type']
-    fields = session_data['collected_fields']
+    fields = dict(session_data.get('collected_fields') or {})
+
+    # If user supplied a standalone natural-language prompt/instruction (or pasted free-form text
+    # into Directives while recipient/subject are empty), extract structured fields safely.
+    prompt_instruction = (session_data.get('prompt_instruction') or fields.get('prompt_instruction') or '').strip()
+    if not prompt_instruction and doc_type != 'weekly_report':
+        raw_directives = (fields.get('key_points') or fields.get('agenda_items') or '').strip()
+        subj_key_probe = 'meeting_title' if doc_type == 'meeting_minutes' else ('title' if doc_type == 'technical_report' else 'subject')
+        if raw_directives and not str(fields.get(subj_key_probe) or '').strip():
+            prompt_instruction = raw_directives
+
+    if prompt_instruction:
+        parsed_fields = parse_natural_prompt_to_fields(prompt_instruction, doc_type, existing_fields=fields)
+        for k, v in parsed_fields.items():
+            if k == 'classification' and fields.get('classification') in (None, '', 'NONE'):
+                fields['classification'] = v
+            elif k == 'date' and v and not session_data.get('date_explicitly_set'):
+                fields['date'] = v
+            elif k == '_subject_needs_ai_polish':
+                fields['_subject_needs_ai_polish'] = True
+            elif not str(fields.get(k) or '').strip():
+                fields[k] = v
+        fields['prompt_instruction'] = prompt_instruction
+
+    # Smartly resolve abbreviations / short roles (e.g. 'to hod', 'cc qm') against this
+    # user's profile dropdowns + prompt/subject context.
+    context_text = ' '.join(
+        str(fields.get(k) or '')
+        for k in ('prompt_instruction', 'subject', 'title', 'meeting_title', 'key_points', 'agenda_items')
+    ).strip()
+    fields = resolve_fields_against_suggestions(user, doc_type, fields, prompt_text=context_text)
 
     # Clean subject
     if 'subject' in fields:
@@ -241,11 +273,21 @@ def create_document(user, session_data, model_name=None, conversation=None):
     result = generate_content(doc_type, fields, model_name=model_name)
     generated_text = result['content']
 
+    ai_subject = (result.get('suggested_subject') or '').strip()
+    if ai_subject and fields.get('_subject_needs_ai_polish'):
+        subj_target_key = 'meeting_title' if doc_type == 'meeting_minutes' else ('title' if doc_type == 'technical_report' else 'subject')
+        fields[subj_target_key] = ai_subject
+        if subj_target_key != 'subject':
+            fields['subject'] = ai_subject
+
+    fields.pop('_subject_needs_ai_polish', None)
+
     # Step 2: Build DOCX file
-    docx_bytes = build_document(doc_type, fields, generated_text)
+    persist_fields = {k: v for k, v in fields.items() if k != 'prompt_instruction'}
+    docx_bytes = build_document(doc_type, persist_fields, generated_text)
 
     # Step 3: Save to database
-    title = suggest_document_title(doc_type, fields, generated_text)
+    title = suggest_document_title(doc_type, persist_fields, generated_text)
     filename = f"{doc_type}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.docx"
 
     doc = GeneratedDocument.objects.create(
@@ -253,7 +295,7 @@ def create_document(user, session_data, model_name=None, conversation=None):
         conversation=conversation,
         document_type=doc_type,
         title=title,
-        fields_json=json.dumps(fields, default=str),
+        fields_json=json.dumps(persist_fields, default=str),
         generated_content=generated_text,
         model_used=result['model'],
         generation_time=result['generation_time'],
@@ -263,12 +305,15 @@ def create_document(user, session_data, model_name=None, conversation=None):
     )
     doc.file.save(filename, ContentFile(docx_bytes), save=True)
 
+    safe_fields = {k: v for k, v in fields.items() if not str(k).startswith('_') and k != 'prompt_instruction'}
+
     return {
         'document_id': str(doc.id),
         'title': title,
         'doc_type': doc_type,
         'doc_type_label': DOCUMENT_TYPE_LABELS.get(doc_type, doc_type),
         'generated_content': generated_text,
+        'fields': safe_fields,
         'model_used': result['model'],
         'generation_time': result['generation_time'],
         'file_size': doc.format_size(),
@@ -383,7 +428,20 @@ def revise_document(document_id, revision_instruction, user, restore_previous=Fa
         result = {'content': original.generated_content, 'model': original.model_used, 'generation_time': 0}
     elif revision_instruction:
         # Dynamically update metadata parameters from user query (date, letterhead, subject, etc.)
+        prev_snapshot = dict(original_fields)
         original_fields = _extract_parameter_updates(revision_instruction, original_fields)
+        changed_keys = {
+            k for k, v in original_fields.items()
+            if prev_snapshot.get(k) != v
+        }
+        if changed_keys:
+            original_fields = resolve_fields_against_suggestions(
+                user,
+                original.document_type,
+                original_fields,
+                prompt_text=revision_instruction,
+                target_keys=changed_keys,
+            )
         # LLM revision call applying user's modification instructions
         result = revise_content(
             original.generated_content,

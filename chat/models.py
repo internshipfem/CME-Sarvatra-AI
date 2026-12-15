@@ -18,6 +18,7 @@ class UserProfile(models.Model):
     default_unit_code = models.CharField(max_length=50, blank=True, default='')
     default_weekly_to = models.CharField(max_length=100, blank=True, default='HQ FE&M')
     default_tele = models.CharField(max_length=50, blank=True, default='')
+    defaults_seeded = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -202,3 +203,37 @@ class GeneratedDocument(models.Model):
         self.lock_hint = ''
         self.encrypt_export = False
         self.save()
+
+
+class FieldSuggestion(models.Model):
+    """Per-user (and admin-shared) smart dropdown suggestions with frecency tracking."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='field_suggestions',
+        help_text='Null indicates an admin-managed shared CME default visible to all users.',
+    )
+    category = models.CharField(max_length=50, db_index=True)
+    value = models.CharField(max_length=255)
+    normalized_value = models.CharField(max_length=255, db_index=True)
+    use_count = models.PositiveIntegerField(default=0)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    doc_type_counts = models.TextField(default='{}')
+    is_pinned = models.BooleanField(default=False)
+    is_default = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-is_pinned', '-last_used_at', '-use_count', 'value']
+        indexes = [
+            models.Index(fields=['user', 'category']),
+            models.Index(fields=['category', 'normalized_value']),
+        ]
+
+    def __str__(self):
+        owner = self.user.username if self.user else 'SHARED'
+        return f"[{owner}] {self.category}: {self.value}"

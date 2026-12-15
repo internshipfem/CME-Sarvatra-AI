@@ -3,6 +3,8 @@ Prompt templates for document content generation.
 Each document type has a focused prompt + a one-shot Indian Army style example.
 """
 
+import re
+
 SYSTEM_PROMPT = (
     "You are a Staff Duties Officer at Headquarters, College of Military Engineering (CME), Pune. "
     "You draft official correspondence strictly in accordance with Indian Army Staff Duties conventions.\n\n"
@@ -139,15 +141,31 @@ def build_content_prompt(doc_type, fields):
     """Build the LLM prompt for generating document content."""
     template = CONTENT_PROMPTS.get(doc_type)
     if not template:
-        return f"Write professional Indian Army Staff Duties body content for a document about: {fields.get('subject', fields.get('key_points', ''))}"
+        base = f"Write professional Indian Army Staff Duties body content for a document about: {fields.get('subject', fields.get('key_points', ''))}"
+    else:
+        safe_map = {k: ('' if v is None else str(v)) for k, v in fields.items()}
+        try:
+            base = template.format(**safe_map)
+        except KeyError:
+            result = template
+            for key, value in safe_map.items():
+                result = result.replace('{' + key + '}', value)
+            base = re.sub(r'\{[a-zA-Z0-9_]+\}', '', result)
 
-    try:
-        return template.format(**{k: v or '' for k, v in fields.items()})
-    except KeyError:
-        result = template
-        for key, value in fields.items():
-            result = result.replace('{' + key + '}', value or '')
-        return result
+    prompt_inst = str(fields.get('prompt_instruction') or '').strip()
+    if prompt_inst:
+        base += (
+            "\n\nUser Prompt / Free-Form Brief (may be unordered; extract all context — who, what, why, reasons, timelines, and instructions — accurately):\n"
+            f"{prompt_inst}"
+        )
+    if fields.get('_subject_needs_ai_polish'):
+        base += (
+            "\n\nFIRST OUTPUT LINE REQUIREMENT:\n"
+            "Output EXACTLY one first line before paragraph 1:\n"
+            "SUBJECT_LINE: <concise formal 4-9 word Indian Army subject in Title Case, grammatically complete, no trailing prepositions>\n"
+            "Then leave one blank line and write the numbered body paragraphs (1., 2., 3., ...)."
+        )
+    return base
 
 
 def build_revision_prompt(original_content, revision_instruction):

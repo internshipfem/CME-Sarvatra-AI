@@ -39,6 +39,12 @@ urlpatterns = [
     path('api/signatures/<uuid:signature_id>/set-default/', views.set_default_signature_api, name='set_default_signature_api'),
     path('api/profile/update/', views.update_profile_api, name='update_profile_api'),
 
+    # Smart Dropdown Field Suggestions APIs
+    path('api/field-suggestions/', views.list_field_suggestions_api, name='list_field_suggestions_api'),
+    path('api/field-suggestions/add/', views.add_field_suggestion_api, name='add_field_suggestion_api'),
+    path('api/field-suggestions/<uuid:suggestion_id>/update/', views.update_field_suggestion_api, name='update_field_suggestion_api'),
+    path('api/field-suggestions/<uuid:suggestion_id>/delete/', views.delete_field_suggestion_api, name='delete_field_suggestion_api'),
+
     path('login/', views.login_view, name='login'),
     path('register/', views.register_view, name='register'),
     path('logout/', views.logout_view, name='logout'),

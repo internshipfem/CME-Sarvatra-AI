@@ -587,10 +587,10 @@
         </div>
 
         <div class="doc-modal-body studio-dual-pane-body">
-            <!-- Split Grid: Left Formulation (5 cols) + Right A4 Live Sheet (7 cols) -->
-            <div class="studio-grid">
+            <!-- Split Grid: Left Formulation (resizable/collapsible) + Divider + Right A4 Live Sheet -->
+            <div class="studio-grid" id="studioGrid">
                 <!-- LEFT PANE: Formulation Form -->
-                <div class="studio-form-col">
+                <div class="studio-form-col" id="studioFormCol">
                     <div class="studio-form-card">
                         <div class="studio-form-header">
                             <div class="studio-header-left">
@@ -600,7 +600,11 @@
                                 </svg>
                                 <span class="studio-form-heading">DOCUMENT FORMULATION</span>
                             </div>
-                            <span class="studio-airgap-badge">Air-Gapped Node</span>
+                            <button type="button" id="btnStudioSidebarToggle" class="studio-sidebar-toggle-btn" onclick="toggleStudioFormSidebar()" title="Collapse fields sidebar (use prompt bar for full-width view)" aria-label="Collapse fields sidebar">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                                    <polyline points="15 18 9 12 15 6"></polyline>
+                                </svg>
+                            </button>
                         </div>
 
                         <!-- Top Metadata Row: Ref No, Date, Classification -->
@@ -659,7 +663,7 @@
                         </div>
 
                         <!-- Dynamic Fields Form -->
-                        <form id="docGeneratorForm" onsubmit="event.preventDefault(); submitGenerateDocument();" autocomplete="off" data-lpignore="true">
+                        <form id="docGeneratorForm" onsubmit="event.preventDefault(); submitGenerateDocument();" autocomplete="off" data-lpignore="true" novalidate>
                             <div id="dynamicFormFields" class="dynamic-fields-container">
                                 <!-- Fields dynamically injected based on document archetype -->
                             </div>
@@ -759,11 +763,22 @@
                     </div>
                 </div>
 
+                <!-- Resizer Handle between Formulation Panel and A4 Sheet -->
+                <div class="studio-resizer" id="studioSidebarResizer" title="Drag to resize sidebar • Double-click to reset width" ondblclick="resetStudioFormSidebarWidth()" role="separator" aria-orientation="vertical">
+                    <span class="studio-resizer-grip"></span>
+                </div>
+
                 <!-- RIGHT PANE: Authentic A4 Live Document Studio -->
                 <div class="studio-preview-col">
                     <!-- Top Telemetry & Status Bar -->
                     <div class="studio-preview-status-bar">
                         <div class="preview-status-left">
+                            <button type="button" id="btnStudioSidebarExpand" class="studio-sidebar-expand-btn" onclick="toggleStudioFormSidebar()" title="Expand fields sidebar (To, Subject, Directives)" style="display: none;">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                                    <polyline points="9 18 15 12 9 6"></polyline>
+                                </svg>
+                                <span>Fields</span>
+                            </button>
                             <span class="live-status-dot"></span>
                             <span id="paperSaveStatus" class="paper-save-status">Ready</span>
                         </div>
@@ -787,12 +802,12 @@
                                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
                                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
                             </svg>
-                            <input 
-                                type="text" 
+                            <textarea 
                                 id="docRegenerateComment" 
                                 name="studio_revision_instruction"
+                                rows="1"
                                 class="studio-revision-input" 
-                                placeholder="Add revision instructions (e.g. 'Add clearance clause from Southern Command')..."
+                                placeholder="Write a standalone prompt (who, what, why — any order) OR revision instructions..."
                                 autocomplete="off"
                                 autocorrect="off"
                                 autocapitalize="off"
@@ -801,11 +816,11 @@
                                 data-1p-ignore="true"
                                 data-bwignore="true"
                                 data-form-type="other"
-                                oninput="updateRegenerateButtonLabel()"
-                                onkeydown="if(event.key === 'Enter') { event.preventDefault(); handleDocumentRegenerate(); }"
-                            />
+                                oninput="updateRegenerateButtonLabel(); autoResizeStudioPromptBar(this);"
+                                onkeydown="if(event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); handleDocumentRegenerate(); }"
+                            ></textarea>
                             <button type="button" id="btnDocRegenerate" class="btn-studio-revision" onclick="handleDocumentRegenerate()">
-                                <span id="btnRegenerateText">Regenerate</span>
+                                <span id="btnRegenerateText">Generate from Prompt</span>
                             </button>
                         </div>
 
@@ -1009,7 +1024,7 @@
 
 <!-- Officer Profile & Digital Signature Settings Modal -->
 <div class="sec-modal-overlay" id="profileSettingsModal" style="display: none;" onclick="if(event.target === this) closeProfileSettingsModal();">
-    <div class="sec-modal-dialog" style="max-width: 540px; width: 95%; max-height: 90vh; overflow-y: auto;">
+    <div class="sec-modal-dialog" style="max-width: 580px; width: 95%; max-height: 90vh; overflow-y: auto;">
         <div class="sec-modal-header">
             <div class="sec-modal-title-wrap">
                 <div class="sec-badge-icon" style="background: rgba(37,99,235,0.2); color: #60a5fa;">
@@ -1019,14 +1034,19 @@
                     </svg>
                 </div>
                 <div>
-                    <h3 class="sec-modal-title">Officer Profile &amp; Digital Signature</h3>
-                    <p class="sec-modal-subtitle">Configure your official signing credentials &amp; document defaults</p>
+                    <h3 class="sec-modal-title">Officer Profile &amp; Saved Defaults</h3>
+                    <p class="sec-modal-subtitle">Manage signing credentials, signatures &amp; smart form dropdowns</p>
                 </div>
             </div>
             <button type="button" class="sec-modal-close" onclick="closeProfileSettingsModal()">&times;</button>
         </div>
 
-        <form id="profileSettingsForm" onsubmit="event.preventDefault(); handleSaveProfileSettings();">
+        <div class="profile-modal-tabs" role="tablist">
+            <button type="button" class="profile-tab-btn active" id="profTabBtnCreds" data-prof-tab="credentials" onclick="switchProfileModalTab('credentials')">Profile &amp; Signatures</button>
+            <button type="button" class="profile-tab-btn" id="profTabBtnDropdowns" data-prof-tab="dropdowns" onclick="switchProfileModalTab('dropdowns')">Saved Dropdowns</button>
+        </div>
+
+        <form id="profileSettingsForm" class="profile-tab-panel active" data-prof-panel="credentials" onsubmit="event.preventDefault(); handleSaveProfileSettings();">
             <div class="sec-modal-body">
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
                     <div class="sec-form-group">
@@ -1160,6 +1180,47 @@
                 <button type="submit" class="btn-sec-primary" id="btnSaveProfile">Save Credentials</button>
             </div>
         </form>
+
+        <div id="profileDropdownManager" class="profile-tab-panel" data-prof-panel="dropdowns">
+            <div class="sec-modal-body">
+                <div class="sugg-mgr-controls">
+                    <div class="sec-form-group" style="margin-bottom: 0;">
+                        <label class="sec-label" for="suggCategorySelect">FIELD CATEGORY</label>
+                        <select id="suggCategorySelect" class="sec-input" onchange="renderSuggestionManagerList()"></select>
+                    </div>
+                    <div class="sec-form-group" style="margin-bottom: 0;">
+                        <label class="sec-label" for="suggSearchInput">FILTER SAVED OPTIONS</label>
+                        <input type="text" id="suggSearchInput" class="sec-input" placeholder="Search options..." oninput="renderSuggestionManagerList()" />
+                    </div>
+                </div>
+
+                <div class="sugg-add-box">
+                    <label class="sec-label" for="suggNewValueInput">ADD NEW OPTION TO THIS CATEGORY</label>
+                    <div class="sugg-add-row">
+                        <input type="text" id="suggNewValueInput" class="sec-input" placeholder="Type value to save for quick selection..." maxlength="255" onkeydown="if(event.key==='Enter'){event.preventDefault(); handleAddFieldSuggestion();}" />
+                        <button type="button" class="btn-sec-primary" onclick="handleAddFieldSuggestion()">Add</button>
+                    </div>
+                    <div class="sugg-add-flags">
+                        <label class="sugg-flag-check">
+                            <input type="checkbox" id="suggNewPinned" />
+                            <span>Pin to top</span>
+                        </label>
+                        {% if is_admin %}
+                        <label class="sugg-flag-check">
+                            <input type="checkbox" id="suggNewGlobal" />
+                            <span>Shared CME Default (visible to all users)</span>
+                        </label>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div id="suggMgrFeedback" class="sec-feedback-text" style="display: none; margin-bottom: 8px;"></div>
+                <div id="suggManagerList" class="sugg-manager-list"></div>
+            </div>
+            <div class="sec-modal-footer">
+                <button type="button" class="btn-sec-cancel" onclick="closeProfileSettingsModal()">Close</button>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -1301,11 +1362,12 @@
     window.USER_UNIT_CODE = "{{ default_unit_code|escapejs }}";
     window.USER_WEEKLY_TO = "{{ default_weekly_to|default:'HQ FE&M'|escapejs }}";
     window.USER_TELE = "{{ default_tele|escapejs }}";
+    window.IS_ADMIN = {{ is_admin|yesno:"true,false" }};
 </script>
 {{ presets|json_script:"sarvatra-presets" }}
 {% endblock %}
 
 {% block extra_js %}
-<script src="{% static 'js/nas-search.js' %}?v=3.9.5"></script>
-<script src="{% static 'js/chat.js' %}?v=3.9.7"></script>
+<script src="{% static 'js/nas-search.js' %}?v=3.9.10"></script>
+<script src="{% static 'js/chat.js' %}?v=3.9.10"></script>
 {% endblock %}

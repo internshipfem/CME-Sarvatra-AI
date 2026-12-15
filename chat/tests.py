@@ -602,11 +602,12 @@ class WeeklyReportTests(TestCase):
         from .models import GeneratedDocument
 
         # 1. Zero-field generation (all fields optional)
-        gen_empty = self.client.post(
-            '/api/agent/generate/',
-            data=json.dumps({'doc_type': 'weekly_report', 'collected_fields': {}}),
-            content_type='application/json',
-        )
+        with patch('chat.agents.content_generator.ollama_client.check_health', return_value=False):
+            gen_empty = self.client.post(
+                '/api/agent/generate/',
+                data=json.dumps({'doc_type': 'weekly_report', 'collected_fields': {}}),
+                content_type='application/json',
+            )
         self.assertEqual(gen_empty.status_code, 200)
         empty_doc = gen_empty.json()['document']
         self.assertEqual(empty_doc['doc_type'], 'weekly_report')
@@ -616,32 +617,33 @@ class WeeklyReportTests(TestCase):
         self.assertTrue(os.path.exists(empty_record.file.path))
 
         # 2. Hierarchical content generation + DOCX XML verification
-        gen_hier = self.client.post(
-            '/api/agent/generate/',
-            data=json.dumps({
-                'doc_type': 'weekly_report',
-                'collected_fields': {
-                    'letterhead_preset': 'feme_scri',
-                    'unit_code': 'SCRI',
-                    'to_name': 'HQ FE&M',
-                    'tele': '7532',
-                    'from_date': '08 Dec 2026',
-                    'to_date': '15 Dec 2026',
-                    'from_name': 'Rajesh Sharma',
-                    'from_rank': 'Colonel',
-                    'from_appointment': 'OIC, SCRI',
-                    'from_authority': 'For Cdr',
-                    'key_points': (
-                        '1. Visits: Delegation from DIAT Pune visited SCRI on 10 Dec 2026.\n'
-                        '2. IR&D Projects: Ongoing field evaluation of tactical bridge sensors.\n'
-                        '2.1 Field Trials: Conducted calibration trials at CME range.\n'
-                        '2.1.1 Telemetry Check: Verified encrypted radio link at 2.4 km.\n'
-                        '(a) Nodal Officers: Representatives from FE&M and SCRI attended.'
-                    ),
-                },
-            }),
-            content_type='application/json',
-        )
+        with patch('chat.agents.content_generator.ollama_client.check_health', return_value=False):
+            gen_hier = self.client.post(
+                '/api/agent/generate/',
+                data=json.dumps({
+                    'doc_type': 'weekly_report',
+                    'collected_fields': {
+                        'letterhead_preset': 'feme_scri',
+                        'unit_code': 'SCRI',
+                        'to_name': 'HQ FE&M',
+                        'tele': '7532',
+                        'from_date': '08 Dec 2026',
+                        'to_date': '15 Dec 2026',
+                        'from_name': 'Rajesh Sharma',
+                        'from_rank': 'Colonel',
+                        'from_appointment': 'OIC, SCRI',
+                        'from_authority': 'For Cdr',
+                        'key_points': (
+                            '1. Visits: Delegation from DIAT Pune visited SCRI on 10 Dec 2026.\n'
+                            '2. IR&D Projects: Ongoing field evaluation of tactical bridge sensors.\n'
+                            '2.1 Field Trials: Conducted calibration trials at CME range.\n'
+                            '2.1.1 Telemetry Check: Verified encrypted radio link at 2.4 km.\n'
+                            '(a) Nodal Officers: Representatives from FE&M and SCRI attended.'
+                        ),
+                    },
+                }),
+                content_type='application/json',
+            )
         self.assertEqual(gen_hier.status_code, 200)
         hier_id = gen_hier.json()['document']['document_id']
         hier_record = GeneratedDocument.objects.get(id=hier_id)
@@ -715,3 +717,461 @@ class WeeklyReportTests(TestCase):
         self.assertEqual(types_resp.status_code, 200)
         weekly_meta = next(t for t in types_resp.json()['document_types'] if t['type'] == 'weekly_report')
         self.assertEqual(weekly_meta['required_fields'], {})
+
+
+class OptionalDocumentFieldsTests(TestCase):
+    def test_all_document_types_generate_with_no_mandatory_fields(self):
+        from django.conf import settings as dj_settings
+
+        js_source = (Path(dj_settings.BASE_DIR) / 'static' / 'js' / 'chat.js').read_text(encoding='utf-8')
+        self.assertNotIn('input.required = true', js_source)
+
+        user = User.objects.create_user(username='optional_doc_user')
+        self.client.force_login(user)
+
+        doc_types = [
+            'formal_letter', 'office_memo', 'meeting_minutes',
+            'office_note', 'office_order', 'technical_report', 'leave_application', 'weekly_report',
+        ]
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media), \
+             patch('chat.agents.content_generator.ollama_client.check_health', return_value=False):
+            for doc_type in doc_types:
+                start_resp = self.client.post(
+                    reverse('start_document_session_api'),
+                    {'doc_type': doc_type, 'initial_message': ''},
+                    content_type='application/json',
+                )
+                self.assertEqual(start_resp.status_code, 200)
+                self.assertEqual(start_resp.json()['missing_fields'], [])
+                self.assertTrue(start_resp.json()['ready'])
+
+                gen_resp = self.client.post(
+                    reverse('generate_document_api'),
+                    {'doc_type': doc_type, 'collected_fields': {}},
+                    content_type='application/json',
+                )
+                self.assertEqual(gen_resp.status_code, 200, f'Failed for {doc_type}: {gen_resp.content}')
+                doc_id = gen_resp.json()['document']['document_id']
+                dl_resp = self.client.get(reverse('download_document_api', args=[doc_id]))
+                self.assertEqual(dl_resp.status_code, 200)
+                b''.join(dl_resp.streaming_content)
+                dl_resp.close()
+                pdf_resp = self.client.get(reverse('download_pdf_api', args=[doc_id]) + '?decrypted=1')
+                self.assertEqual(pdf_resp.status_code, 200)
+                pdf_resp.close()
+
+
+class FieldSuggestionTests(TestCase):
+    def test_profile_isolation_and_default_seeding(self):
+        from .models import FieldSuggestion, UserProfile
+
+        user_a = User.objects.create_user(username='officer_alpha')
+        user_b = User.objects.create_user(username='officer_bravo')
+
+        self.client.force_login(user_a)
+        resp_a = self.client.get(reverse('list_field_suggestions_api'))
+        self.assertEqual(resp_a.status_code, 200)
+        data_a = resp_a.json()
+        self.assertIn('recipient', data_a['suggestions'])
+        self.assertTrue(len(data_a['suggestions']['recipient']) > 0)
+        self.assertTrue(UserProfile.objects.get(user=user_a).defaults_seeded)
+
+        # User A adds a custom recipient; User B must never see it
+        add_resp = self.client.post(
+            reverse('add_field_suggestion_api'),
+            {'category': 'recipient', 'value': 'Alpha Confidential Unit', 'is_pinned': False},
+            content_type='application/json',
+        )
+        self.assertEqual(add_resp.status_code, 200)
+
+        self.client.force_login(user_b)
+        resp_b = self.client.get(reverse('list_field_suggestions_api'))
+        self.assertEqual(resp_b.status_code, 200)
+        b_values = [item['value'] for item in resp_b.json()['suggestions']['recipient']]
+        self.assertIn('The Commandant, CME Pune', b_values)
+        self.assertNotIn('Alpha Confidential Unit', b_values)
+
+    def test_frecency_and_doc_type_context_ranking(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import FieldSuggestion
+
+        user = User.objects.create_user(username='rank_tester')
+        self.client.force_login(user)
+        # Trigger default seeding first
+        self.client.get(reverse('list_field_suggestions_api'))
+
+        now = timezone.now()
+        # Alphabetically earlier ("AAA...") but old and used once
+        FieldSuggestion.objects.create(
+            user=user,
+            category='recipient',
+            value='AAA Legacy Office',
+            normalized_value='aaa legacy office',
+            use_count=1,
+            last_used_at=now - timedelta(days=90),
+            doc_type_counts={'office_memo': 1},
+        )
+        # High recent use + formal_letter context
+        FieldSuggestion.objects.create(
+            user=user,
+            category='recipient',
+            value='ZZZ Command Signals',
+            normalized_value='zzz command signals',
+            use_count=6,
+            last_used_at=now - timedelta(hours=1),
+            doc_type_counts={'formal_letter': 5},
+        )
+        # High total count (12) but context is leave_application
+        FieldSuggestion.objects.create(
+            user=user,
+            category='recipient',
+            value='MMM Quartermaster Branch',
+            normalized_value='mmm quartermaster branch',
+            use_count=8,
+            last_used_at=now - timedelta(hours=1),
+            doc_type_counts={'leave_application': 8},
+        )
+
+        resp_letter = self.client.get(reverse('list_field_suggestions_api') + '?category=recipient&doc_type=formal_letter')
+        vals_letter = [x['value'] for x in resp_letter.json()['suggestions']['recipient']]
+        self.assertLess(vals_letter.index('ZZZ Command Signals'), vals_letter.index('AAA Legacy Office'))
+
+        resp_leave = self.client.get(reverse('list_field_suggestions_api') + '?category=recipient&doc_type=leave_application')
+        vals_leave = [x['value'] for x in resp_leave.json()['suggestions']['recipient']]
+        self.assertLess(vals_leave.index('MMM Quartermaster Branch'), vals_leave.index('ZZZ Command Signals'))
+
+    def test_auto_learn_on_generate_and_profile_crud(self):
+        from .models import FieldSuggestion
+
+        user = User.objects.create_user(username='gen_learner')
+        self.client.force_login(user)
+
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media), \
+             patch('chat.agents.content_generator.ollama_client.check_health', return_value=False):
+            gen_resp = self.client.post(
+                reverse('generate_document_api'),
+                {
+                    'doc_type': 'office_memo',
+                    'collected_fields': {
+                        'to_name': 'Chief Instructor, FCE',
+                        'cc_list': 'Registrar CME, OIC Labs',
+                        'subject': 'Quarterly Equipment Audit',
+                        'station': 'CME Pune',
+                    },
+                },
+                content_type='application/json',
+            )
+            self.assertEqual(gen_resp.status_code, 200)
+            doc_id = gen_resp.json()['document']['document_id']
+            # Ensure generated files cleanup on Windows before TemporaryDirectory exits
+            dl_resp = self.client.get(reverse('download_document_api', args=[doc_id]))
+            b''.join(dl_resp.streaming_content)
+            dl_resp.close()
+
+        list_resp = self.client.get(reverse('list_field_suggestions_api')).json()['suggestions']
+        rec_vals = [x['value'] for x in list_resp['recipient']]
+        cc_vals = [x['value'] for x in list_resp['cc_distribution']]
+        subj_vals = [x['value'] for x in list_resp['subject']]
+        self.assertIn('Chief Instructor, FCE', rec_vals)
+        self.assertIn('Registrar CME', cc_vals)
+        self.assertIn('OIC Labs', cc_vals)
+        self.assertIn('Quarterly Equipment Audit', subj_vals)
+
+        # Edit, pin, and delete an item via Profile Manager APIs
+        target = next(x for x in list_resp['subject'] if x['value'] == 'Quarterly Equipment Audit')
+        upd_resp = self.client.post(
+            reverse('update_field_suggestion_api', args=[target['id']]),
+            {'value': 'Annual Equipment Audit', 'is_pinned': True},
+            content_type='application/json',
+        )
+        self.assertEqual(upd_resp.status_code, 200)
+        self.assertEqual(upd_resp.json()['suggestion']['value'], 'Annual Equipment Audit')
+        self.assertTrue(upd_resp.json()['suggestion']['is_pinned'])
+
+        del_resp = self.client.post(reverse('delete_field_suggestion_api', args=[target['id']]))
+        self.assertEqual(del_resp.status_code, 200)
+        self.assertFalse(FieldSuggestion.objects.filter(id=target['id']).exists())
+
+    def test_admin_shared_defaults_and_non_admin_restriction(self):
+        from .models import FieldSuggestion
+
+        admin_user = User.objects.create_superuser(username='cmd_admin', password='pw', email='a@b.c')
+        regular_user = User.objects.create_user(username='std_officer')
+
+        # Non-admin trying to create is_global=True is rejected
+        self.client.force_login(regular_user)
+        forb_resp = self.client.post(
+            reverse('add_field_suggestion_api'),
+            {'category': 'venue', 'value': 'Unauthorized Hall', 'is_global': True},
+            content_type='application/json',
+        )
+        self.assertEqual(forb_resp.status_code, 403)
+
+        # Admin creates shared CME-wide default
+        self.client.force_login(admin_user)
+        ok_resp = self.client.post(
+            reverse('add_field_suggestion_api'),
+            {'category': 'venue', 'value': 'CME Main Auditorium', 'is_global': True, 'is_pinned': True},
+            content_type='application/json',
+        )
+        self.assertEqual(ok_resp.status_code, 200)
+        global_id = ok_resp.json()['suggestion']['id']
+        self.assertTrue(ok_resp.json()['suggestion']['is_global'])
+
+        # Regular user sees shared default but cannot edit/delete it
+        self.client.force_login(regular_user)
+        reg_list = self.client.get(reverse('list_field_suggestions_api') + '?category=venue').json()['suggestions']['venue']
+        self.assertTrue(any(x['value'] == 'CME Main Auditorium' and x['is_global'] for x in reg_list))
+
+        edit_forb = self.client.post(
+            reverse('update_field_suggestion_api', args=[global_id]),
+            {'value': 'Hacked Auditorium'},
+            content_type='application/json',
+        )
+        self.assertEqual(edit_forb.status_code, 403)
+        del_forb = self.client.post(reverse('delete_field_suggestion_api', args=[global_id]))
+        self.assertEqual(del_forb.status_code, 403)
+
+        # Using shared default creates a personal shadow copy rather than mutating the global row for everyone
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media), \
+             patch('chat.agents.content_generator.ollama_client.check_health', return_value=False):
+            self.client.post(
+                reverse('generate_document_api'),
+                {'doc_type': 'meeting_minutes', 'collected_fields': {'venue': 'CME Main Auditorium'}},
+                content_type='application/json',
+            )
+        global_obj = FieldSuggestion.objects.get(id=global_id)
+        self.assertEqual(global_obj.use_count, 0)
+        self.assertTrue(FieldSuggestion.objects.filter(user=regular_user, category='venue', value='CME Main Auditorium').exists())
+
+
+class StandalonePromptAndStudioUiTests(TestCase):
+    def test_unordered_prompt_extraction_for_multiple_doc_types(self):
+        from .agents.field_extractor import parse_natural_prompt_to_fields
+
+        # Reasoning ("because ...") placed BEFORE addressee ("to ...") and CC/enclosures
+        letter_prompt = (
+            "because 3 CNC machines broke down yesterday and trainees cannot practice, "
+            "please send to Commandant CME regarding urgent workshop CNC repair, "
+            "cc Quartermaster Branch and IT Cell, enclosing vendor inspection report, "
+            "action required before 20 Dec 2026"
+        )
+        parsed = parse_natural_prompt_to_fields(letter_prompt, 'formal_letter')
+        self.assertEqual(parsed.get('to_name'), 'Commandant CME')
+        self.assertEqual(parsed.get('subject'), 'Urgent Workshop CNC Repair')
+        self.assertEqual(parsed.get('cc_list'), 'Quartermaster Branch, IT Cell')
+        self.assertEqual(parsed.get('enclosures'), 'vendor inspection report')
+        self.assertEqual(parsed.get('action_required'), '20 Dec 2026')
+        self.assertIn('CNC machines broke down', parsed.get('key_points', ''))
+
+        # Unordered leave prompt
+        leave_prompt = (
+            "because I have family dental surgery in Pune, Major Verma will cover my duties, "
+            "Casual Leave from 22 Dec 2026 to 24 Dec 2026, staying at Pune Officers Mess"
+        )
+        leave_fields = parse_natural_prompt_to_fields(leave_prompt, 'leave_application')
+        self.assertEqual(leave_fields.get('leave_type'), 'Casual Leave')
+        self.assertEqual(leave_fields.get('from_date'), '22 Dec 2026')
+        self.assertEqual(leave_fields.get('to_date'), '24 Dec 2026')
+        self.assertEqual(leave_fields.get('relieving_officer'), 'Major Verma')
+        self.assertEqual(leave_fields.get('station_address'), 'Pune Officers Mess')
+
+    def test_generate_document_api_with_standalone_prompt_and_ui_controls(self):
+        from .models import FieldSuggestion
+
+        user = User.objects.create_user(username='prompt_user')
+        self.client.force_login(user)
+
+        with patch('chat.views.ollama_client.get_installed_models', return_value=['llama3:latest']), \
+             patch('chat.views.ollama_client.check_health', return_value=False):
+            home_html = self.client.get(reverse('chat_home')).content.decode('utf-8')
+        self.assertIn('id="studioSidebarResizer"', home_html)
+        self.assertIn('id="btnStudioSidebarToggle"', home_html)
+        self.assertIn('id="btnStudioSidebarExpand"', home_html)
+        self.assertIn('id="docRegenerateComment"', home_html)
+
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media), \
+             patch('chat.agents.content_generator.ollama_client.check_health', return_value=False):
+            resp = self.client.post(
+                reverse('generate_document_api'),
+                {
+                    'doc_type': 'formal_letter',
+                    'collected_fields': {},
+                    'prompt_instruction': (
+                        "because the radar simulator power unit failed during lab drills, "
+                        "write to Head of Faculty (CME-IT) about urgent simulator overhaul, "
+                        "cc Adjutant Branch"
+                    ),
+                },
+                content_type='application/json',
+            )
+            self.assertEqual(resp.status_code, 200)
+            doc = resp.json()['document']
+            self.assertEqual(doc['fields'].get('to_name'), 'Head of Faculty (CME-IT)')
+            self.assertEqual(doc['fields'].get('cc_list'), 'Adjutant Branch')
+            self.assertIn('simulator overhaul', doc['fields'].get('subject', '').lower())
+
+            # Verify DOCX embeds extracted To and Subject
+            dl_resp = self.client.get(reverse('download_document_api', args=[doc['document_id']]))
+            self.assertEqual(dl_resp.status_code, 200)
+            with ZipFile(io.BytesIO(b''.join(dl_resp.streaming_content))) as word:
+                xml_text = ' '.join(ElementTree.fromstring(word.read('word/document.xml')).itertext())
+            dl_resp.close()
+            self.assertIn('Head of Faculty (CME-IT)', xml_text)
+            self.assertIn('Adjutant Branch', xml_text)
+
+            # Manual field value is never overwritten by prompt extraction
+            resp_manual = self.client.post(
+                reverse('generate_document_api'),
+                {
+                    'doc_type': 'formal_letter',
+                    'collected_fields': {'to_name': 'Explicit Officer Override'},
+                    'prompt_instruction': 'send to Someone Else regarding Radar Test',
+                },
+                content_type='application/json',
+            )
+            self.assertEqual(resp_manual.status_code, 200)
+            self.assertEqual(resp_manual.json()['document']['fields'].get('to_name'), 'Explicit Officer Override')
+
+        # Auto-learned extracted subject should now exist in FieldSuggestion
+        self.assertTrue(
+            FieldSuggestion.objects.filter(user=user, category='subject', value__icontains='simulator overhaul').exists()
+        )
+
+    def test_smart_hod_and_shorthand_resolution_from_dropdown_and_prompt(self):
+        from .field_suggestions import upsert_suggestion
+
+        user_a = User.objects.create_user(username='hod_prompt_a')
+        user_b = User.objects.create_user(username='hod_prompt_b')
+        upsert_suggestion(user_a, 'recipient', 'HOD Robotics Engineering', is_pinned=False)
+        self.client.force_login(user_a)
+
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media), \
+             patch('chat.agents.content_generator.ollama_client.check_health', return_value=False):
+            # 1. 'to hod' + server/network/IT context -> Head of Faculty (CME-IT)
+            r1 = self.client.post(
+                reverse('generate_document_api'),
+                {
+                    'doc_type': 'formal_letter',
+                    'collected_fields': {},
+                    'prompt_instruction': 'send to hod because the computer server network is down, cc qm and it',
+                },
+                content_type='application/json',
+            )
+            self.assertEqual(r1.status_code, 200)
+            f1 = r1.json()['document']['fields']
+            self.assertEqual(f1.get('to_name'), 'Head of Faculty (CME-IT)')
+            self.assertEqual(f1.get('cc_list'), 'Quartermaster Branch, IT Cell, CME')
+
+            # 2. 'to hod' + CNC/workshop mechanical context -> Head of Faculty (FEME)
+            r2 = self.client.post(
+                reverse('generate_document_api'),
+                {
+                    'doc_type': 'formal_letter',
+                    'collected_fields': {},
+                    'prompt_instruction': 'write to hod regarding CNC lathe workshop calibration',
+                },
+                content_type='application/json',
+            )
+            self.assertEqual(r2.status_code, 200)
+            self.assertEqual(r2.json()['document']['fields'].get('to_name'), 'Head of Faculty (FEME)')
+
+            # 3. 'to hod' + custom user dropdown 'HOD Robotics Engineering' -> picks custom entry
+            r3 = self.client.post(
+                reverse('generate_document_api'),
+                {
+                    'doc_type': 'formal_letter',
+                    'collected_fields': {},
+                    'prompt_instruction': 'send to hod about robotics lab sensor upgrade',
+                },
+                content_type='application/json',
+            )
+            self.assertEqual(r3.status_code, 200)
+            self.assertEqual(r3.json()['document']['fields'].get('to_name'), 'HOD Robotics Engineering')
+
+            # 4. Specific unknown designation like 'Brigadier Verma' is NOT overwritten
+            r4 = self.client.post(
+                reverse('generate_document_api'),
+                {
+                    'doc_type': 'formal_letter',
+                    'collected_fields': {},
+                    'prompt_instruction': 'send to Brigadier Verma regarding inspection visit',
+                },
+                content_type='application/json',
+            )
+            self.assertEqual(r4.status_code, 200)
+            self.assertEqual(r4.json()['document']['fields'].get('to_name'), 'Brigadier Verma')
+
+        # 5. Profile isolation: user_b must NOT resolve 'to hod' with robotics context to user_a's private option
+        self.client.force_login(user_b)
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media), \
+             patch('chat.agents.content_generator.ollama_client.check_health', return_value=False):
+            rb = self.client.post(
+                reverse('generate_document_api'),
+                {
+                    'doc_type': 'formal_letter',
+                    'collected_fields': {},
+                    'prompt_instruction': 'send to hod about robotics lab sensor upgrade',
+                },
+                content_type='application/json',
+            )
+            self.assertEqual(rb.status_code, 200)
+            to_b = rb.json()['document']['fields'].get('to_name', '')
+            self.assertNotEqual(to_b, 'HOD Robotics Engineering')
+            self.assertTrue(to_b.startswith('Head of Faculty ('))
+
+    def test_polished_subject_handles_typos_stopwords_and_ai_subject_line(self):
+        user = User.objects.create_user(username='subj_polisher')
+        self.client.force_login(user)
+
+        messy_prompt = 'sned ot hod for requesting new lab pc with rtx 4070ti or powerfull make it formal'
+
+        # 1. Offline mode (typed in Directives directly, empty To & Subject): resolves To and formalizes Subject
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media), \
+             patch('chat.agents.content_generator.ollama_client.check_health', return_value=False):
+            r_off = self.client.post(
+                reverse('generate_document_api'),
+                {
+                    'doc_type': 'formal_letter',
+                    'collected_fields': {'key_points': messy_prompt},
+                },
+                content_type='application/json',
+            )
+            self.assertEqual(r_off.status_code, 200)
+            f_off = r_off.json()['document']['fields']
+            self.assertEqual(f_off.get('to_name'), 'Head of Faculty (CME-IT)')
+            subj_off = f_off.get('subject', '')
+            self.assertNotIn('sned', subj_off.lower())
+            self.assertNotIn('hod', subj_off.lower())
+            self.assertNotIn('make it formal', subj_off.lower())
+            self.assertFalse(subj_off.lower().endswith(' with'))
+            self.assertIn('Lab PC', subj_off)
+
+        # 2. Online mode: consumes AI SUBJECT_LINE header and strips it from generated body
+        stream_chunks = [
+            {'chunk': 'SUBJECT_LINE: Procurement of High-Performance Laboratory PCs with RTX 4070Ti\n\n1. It is submitted that the existing lab PCs require replacement.', 'done': True},
+        ]
+        with tempfile.TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media), \
+             patch('chat.agents.content_generator.ollama_client.get_installed_models', return_value=['gemma:latest']), \
+             patch('chat.agents.content_generator.ollama_client.check_health', return_value=True), \
+             patch('chat.agents.content_generator.ollama_client.stream_chat', return_value=iter(stream_chunks)):
+            r_on = self.client.post(
+                reverse('generate_document_api'),
+                {
+                    'doc_type': 'formal_letter',
+                    'collected_fields': {},
+                    'prompt_instruction': messy_prompt,
+                    'model_name': 'gemma:latest',
+                },
+                content_type='application/json',
+            )
+            self.assertEqual(r_on.status_code, 200)
+            doc_on = r_on.json()['document']
+            self.assertEqual(doc_on['fields'].get('to_name'), 'Head of Faculty (CME-IT)')
+            self.assertEqual(
+                doc_on['fields'].get('subject'),
+                'Procurement of High-Performance Laboratory PCs with RTX 4070Ti',
+            )
+            self.assertNotIn('SUBJECT_LINE:', doc_on['generated_content'])
+            self.assertTrue(doc_on['generated_content'].startswith('1.'))

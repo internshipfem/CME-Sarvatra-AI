@@ -214,6 +214,9 @@ function getElText(id, useInnerText) {
 document.addEventListener('DOMContentLoaded', () => {
     const initSteps = [
         loadSignatureAssets,
+        loadFieldSuggestions,
+        attachStaticStudioComboboxes,
+        initStudioSidebarLayout,
         initSidebarState,
         initMarkdownAndHighlighting,
         initExistingMessages,
@@ -2345,6 +2348,7 @@ function switchModalDocType(docType, preserveDoc = false) {
     }
 
     renderModalFields(def);
+    loadFieldSuggestions(docType);
 
     if (!preserveDoc) {
         const lhSelect = document.getElementById('doc_field_letterhead_preset');
@@ -2404,7 +2408,12 @@ function switchModalDocType(docType, preserveDoc = false) {
 
     setupLivePreviewSync();
     const commentInput = document.getElementById('docRegenerateComment');
-    if (commentInput) commentInput.value = '';
+    if (commentInput) {
+        if (!preserveDoc) {
+            commentInput.value = '';
+            autoResizeStudioPromptBar(commentInput);
+        }
+    }
     updateRegenerateButtonLabel();
     applyClassificationState();
     setTimeout(resetStudioScroll, 20);
@@ -2417,9 +2426,7 @@ function buildStudioFieldControl(field, isRequired) {
 
     const label = document.createElement('label');
     label.className = 'doc-label';
-    label.innerHTML = effectivelyRequired
-        ? `${escapeHtml(field.label)} <span class="req">*</span>`
-        : escapeHtml(field.label);
+    label.textContent = field.label;
 
     let input;
     if (field.type === 'select' || field.type === 'snippet_select') {
@@ -2487,13 +2494,14 @@ function buildStudioFieldControl(field, isRequired) {
     input.id = `doc_field_${field.name}`;
     if (field.type !== 'select' && field.type !== 'snippet_select') {
         input.placeholder = field.placeholder || '';
-    }
-    if (effectivelyRequired) {
-        input.required = true;
+        input.required = false;
     }
 
     group.appendChild(label);
     group.appendChild(input);
+    if (field.type !== 'select' && field.type !== 'snippet_select') {
+        attachSmartCombobox(input, field.name);
+    }
     return group;
 }
 
@@ -2927,18 +2935,24 @@ async function submitGenerateDocument() {
     if (!form) return;
 
     const collectedFields = collectCurrentFormFields();
+    const commentInput = document.getElementById('docRegenerateComment');
+    const promptInstruction = commentInput ? commentInput.value.trim() : '';
 
     // Model selection
     const modelSelect = document.getElementById('modelSelect');
     const selectedModel = modelSelect ? modelSelect.value : 'llama3:latest';
 
-    // Show generating progress in generate button
+    // Show generating progress in generate buttons
     const btnSubmit = document.getElementById('btnSubmitGenerate');
     const btnText = document.getElementById('btnSubmitGenerateText');
+    const btnPromptGen = document.getElementById('btnDocRegenerate');
+    const btnPromptText = document.getElementById('btnRegenerateText');
     const saveStatus = document.getElementById('paperSaveStatus');
 
     if (btnSubmit) btnSubmit.disabled = true;
     if (btnText) btnText.textContent = 'Generating with local AI...';
+    if (btnPromptGen) btnPromptGen.disabled = true;
+    if (btnPromptText && !currentGeneratedDocId) btnPromptText.textContent = 'Generating...';
     if (saveStatus) saveStatus.textContent = 'Generating...';
 
     try {
@@ -2952,6 +2966,7 @@ async function submitGenerateDocument() {
             body: JSON.stringify({
                 doc_type: currentDocType,
                 collected_fields: collectedFields,
+                prompt_instruction: promptInstruction,
                 model_name: selectedModel,
                 conversation_id: activeConversationId,
                 security_pin: activeSessionPasscode || '',
@@ -2971,10 +2986,15 @@ async function submitGenerateDocument() {
             currentGeneratedDocContent = doc.generated_content || '';
             currentSuggestedPdfFilename = doc.suggested_pdf_filename || '';
 
+            const resolvedFields = doc.fields || collectedFields;
+            if (doc.fields) {
+                applyFieldsToStudioForm(doc.fields);
+            }
+
             // Render live authentic A4 document in the studio preview
             const container = document.getElementById('docPreviewContainer');
             if (container) {
-                container.innerHTML = renderDocumentPaperPreview(doc, collectedFields);
+                container.innerHTML = renderDocumentPaperPreview(doc, resolvedFields);
                 attachPaperEditListeners();
             }
 
@@ -2990,11 +3010,14 @@ async function submitGenerateDocument() {
                 saveStatus.classList.remove('dirty');
             }
 
-            const commentInput = document.getElementById('docRegenerateComment');
-            if (commentInput) commentInput.value = '';
+            if (commentInput) {
+                commentInput.value = '';
+                autoResizeStudioPromptBar(commentInput);
+            }
             updateRegenerateButtonLabel();
 
             addDocumentToSidebar(doc);
+            loadFieldSuggestions(currentDocType);
 
             // Ensure preview window remains open and active
             const overlay = document.getElementById('documentModalOverlay');
@@ -3011,6 +3034,8 @@ async function submitGenerateDocument() {
     } finally {
         if (btnSubmit) btnSubmit.disabled = false;
         if (btnText) btnText.textContent = 'Generate Document';
+        if (btnPromptGen) btnPromptGen.disabled = false;
+        updateRegenerateButtonLabel();
     }
 }
 
@@ -3238,6 +3263,7 @@ async function saveDocumentContentChanges() {
                 saveStatus.classList.remove('dirty');
             }
             showToast('Document saved', 'success');
+            loadFieldSuggestions(currentDocType);
             const sizeBadge = document.getElementById('downloadFileSizeBadge');
             if (sizeBadge && data.file_size) {
                 sizeBadge.textContent = data.file_size;
@@ -3507,14 +3533,76 @@ async function handleDocumentPdfDownload() {
 }
 
 
+function applyFieldsToStudioForm(fields) {
+    if (!fields || typeof fields !== 'object') return;
+    for (const [key, val] of Object.entries(fields)) {
+        if (val === undefined || val === null || val === '') continue;
+        const el = document.getElementById(`doc_field_${key}`);
+        if (el) {
+            el.value = val;
+            if (el.tagName && el.tagName.toLowerCase() === 'textarea') {
+                autoExpandTextarea(el);
+            }
+        }
+    }
+    const refInput = document.getElementById('formRefNo');
+    const dateInput = document.getElementById('formDate');
+    const dateText = document.getElementById('formDateText');
+
+    if (refInput && fields.reference_number) refInput.value = fields.reference_number;
+    if (dateInput && fields.date) {
+        dateInput.value = fields.date;
+        if (dateText) dateText.textContent = fields.date;
+        syncDateToPicker(fields.date);
+    }
+    if (fields.classification) {
+        setClassification(fields.classification);
+    }
+    if (fields.signature_style) {
+        currentPreviewSigStyle = fields.signature_style;
+    }
+    const presetSelect = document.getElementById('doc_field_letterhead_preset');
+    if (presetSelect) {
+        let matchedPreset = fields.letterhead_preset || '';
+        if (!matchedPreset && fields.organization) {
+            const orgUpper = String(fields.organization).trim().toUpperCase();
+            for (const [key, preset] of Object.entries(LETTERHEAD_PRESETS)) {
+                if (preset.org.toUpperCase() === orgUpper) {
+                    matchedPreset = key;
+                    break;
+                }
+            }
+            if (!matchedPreset) matchedPreset = 'custom';
+        }
+        if (matchedPreset) presetSelect.value = matchedPreset;
+    }
+}
+
+function autoResizeStudioPromptBar(el) {
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextH = Math.min(Math.max(el.scrollHeight, 26), 92);
+    el.style.height = `${nextH}px`;
+}
+
 function updateRegenerateButtonLabel() {
     const input = document.getElementById('docRegenerateComment');
     const label = document.getElementById('btnRegenerateText');
+    const hasText = Boolean(input && input.value && input.value.trim().length > 0);
+
+    if (input) {
+        if (!currentGeneratedDocId) {
+            input.placeholder = "Write a standalone prompt (who, what, why — any order) to create the doc...";
+        } else {
+            input.placeholder = "Add revision or restructuring instructions (e.g. 'Add clearance clause', 'Change To to Adjutant')...";
+        }
+    }
+
     if (!label) return;
-    if (input && input.value && input.value.trim().length > 0) {
-        label.textContent = 'Apply Changes';
+    if (!currentGeneratedDocId) {
+        label.textContent = hasText ? 'Generate from Prompt' : 'Generate';
     } else {
-        label.textContent = 'Regenerate';
+        label.textContent = hasText ? 'Apply Changes' : 'Regenerate';
     }
 }
 
@@ -3563,10 +3651,14 @@ async function handleDocumentRegenerate(restorePrevious = false) {
                 saveStatus.classList.remove('dirty');
             }
 
-            if (commentInput) commentInput.value = '';
+            if (commentInput) {
+                commentInput.value = '';
+                autoResizeStudioPromptBar(commentInput);
+            }
             updateRegenerateButtonLabel();
 
             addDocumentToSidebar(doc);
+            loadFieldSuggestions(currentDocType);
         } else {
             alert('Regeneration error: ' + (data.error || 'Failed'));
         }
@@ -4551,6 +4643,7 @@ function loadDocumentIntoStudio(doc) {
 
     updateStudioLockState(doc.is_locked, doc.encrypt_export);
     updateFinalizeButtonState(doc.is_final !== undefined ? Boolean(doc.is_final) : true);
+    updateRegenerateButtonLabel();
 
     // Open studio modal
     const overlay = document.getElementById('documentModalOverlay');
@@ -5208,6 +5301,12 @@ document.addEventListener('keydown', function(e) {
 
     // 3. Escape -> Close highest active modal
     if (e.key === 'Escape') {
+        const openCombo = document.querySelector('.smart-combo-menu.is-open');
+        if (openCombo) {
+            closeAllSmartCombos();
+            return;
+        }
+
         const saveAsModal = document.getElementById('pdfSaveAsModal');
         if (saveAsModal && saveAsModal.style.display === 'flex') {
             closePdfSaveAsModal();
@@ -5252,11 +5351,13 @@ document.addEventListener('keydown', function(e) {
     }
 });
 
-// Hook signature loading into profile open
+// Hook signature & suggestions loading into profile open
 const _origOpenProfModal = openProfileSettingsModal;
 openProfileSettingsModal = function(e) {
     _origOpenProfModal(e);
+    switchProfileModalTab('credentials');
     loadSignatureAssets();
+    loadFieldSuggestions(currentDocType || '');
 };
 
 
@@ -5271,3 +5372,984 @@ window.openPdfPreview = openPdfPreview;
 window.closePdfPreview = closePdfPreview;
 window.openActivePdfPreview = openActivePdfPreview;
 window.printPdfFrame = printPdfFrame;
+
+/* =========================================================================
+   SMART PROFILE-ISOLATED FIELD SUGGESTIONS & AUTOCOMPLETE COMBOBOX
+   ========================================================================= */
+
+let fieldSuggestionsCache = {};
+let suggestionCategoriesMeta = [
+    { key: 'recipient', label: 'Recipients (To)', multi: false },
+    { key: 'cc_distribution', label: 'CC / Distribution / Attendees', multi: true },
+    { key: 'subject', label: 'Subjects & Titles', multi: false },
+    { key: 'venue', label: 'Venues', multi: false },
+    { key: 'chairperson', label: 'Chairpersons', multi: false },
+    { key: 'authority', label: 'Authorities', multi: false },
+    { key: 'leave_type', label: 'Leave Types', multi: false },
+    { key: 'station_address', label: 'Leave / Contact Addresses', multi: false },
+    { key: 'relieving_officer', label: 'Relieving Officers', multi: false },
+    { key: 'enclosures', label: 'Enclosures', multi: false },
+    { key: 'action_required', label: 'Action Required', multi: false },
+    { key: 'references', label: 'References', multi: false },
+    { key: 'from_name', label: 'Signatory Names', multi: false },
+    { key: 'from_rank', label: 'Ranks', multi: false },
+    { key: 'from_appointment', label: 'Appointments / Roles', multi: false },
+    { key: 'from_authority', label: 'Signing Authorities (For)', multi: false },
+    { key: 'from_department', label: 'Departments / Wings', multi: false },
+    { key: 'station', label: 'Stations / Locations', multi: false }
+];
+let suggestionFieldMap = {
+    to_name: 'recipient',
+    to: 'recipient',
+    cc_list: 'cc_distribution',
+    cc: 'cc_distribution',
+    distribution: 'cc_distribution',
+    attendees: 'cc_distribution',
+    subject: 'subject',
+    title: 'subject',
+    meeting_title: 'subject',
+    venue: 'venue',
+    chairperson: 'chairperson',
+    authority: 'authority',
+    leave_type: 'leave_type',
+    station_address: 'station_address',
+    relieving_officer: 'relieving_officer',
+    enclosures: 'enclosures',
+    action_required: 'action_required',
+    references: 'references',
+    from_name: 'from_name',
+    from_rank: 'from_rank',
+    from_appointment: 'from_appointment',
+    from_authority: 'from_authority',
+    from_department: 'from_department',
+    station: 'station'
+};
+const MULTI_VALUE_COMBO_FIELDS = {
+    cc_list: true,
+    cc: true,
+    distribution: true,
+    attendees: true
+};
+let _comboDocClickBound = false;
+let _suggEditingId = null;
+
+function _escapeComboHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function _getFieldCategory(fieldName) {
+    if (!fieldName) return '';
+    return suggestionFieldMap[fieldName] || '';
+}
+
+function _isMultiValueField(fieldName) {
+    return Boolean(MULTI_VALUE_COMBO_FIELDS[fieldName]);
+}
+
+function _getQueryTokenForInput(input, isMulti) {
+    const val = String(input && input.value ? input.value : '');
+    if (!isMulti) return val.trim();
+    const parts = val.split(',');
+    return (parts[parts.length - 1] || '').trim();
+}
+
+function _applyValueToInput(input, chosenValue, isMulti) {
+    const picked = String(chosenValue || '').trim();
+    if (!input || !picked) return;
+    if (!isMulti) {
+        input.value = picked;
+    } else {
+        const raw = String(input.value || '');
+        const lastComma = raw.lastIndexOf(',');
+        const prefixParts = lastComma >= 0
+            ? raw.slice(0, lastComma).split(',').map(s => s.trim()).filter(Boolean)
+            : [];
+        const pickedLower = picked.toLowerCase();
+        const exists = prefixParts.some(p => p.toLowerCase() === pickedLower);
+        if (!exists) {
+            prefixParts.push(picked);
+        }
+        input.value = prefixParts.join(', ');
+    }
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function _highlightMatchHtml(text, query) {
+    const safeFull = _escapeComboHtml(text);
+    if (!query) return safeFull;
+    const lowerText = String(text || '').toLowerCase();
+    const lowerQuery = query.toLowerCase();
+    const idx = lowerText.indexOf(lowerQuery);
+    if (idx === -1) return safeFull;
+    const before = _escapeComboHtml(text.slice(0, idx));
+    const match = _escapeComboHtml(text.slice(idx, idx + query.length));
+    const after = _escapeComboHtml(text.slice(idx + query.length));
+    return `${before}<span class="smart-combo-match">${match}</span>${after}`;
+}
+
+const COMBO_SHORTHAND_ALIASES = {
+    hod: ['head of faculty', 'head of department', 'hod', 'faculty head'],
+    hof: ['head of faculty', 'faculty head', 'hod'],
+    comdt: ['the commandant', 'commandant'],
+    adjt: ['adjutant'],
+    qm: ['quartermaster'],
+    oc: ['officer commanding'],
+    trg: ['trg coord', 'trg bn', 'training'],
+    cl: ['casual leave'],
+    al: ['annual leave'],
+    el: ['earned leave'],
+    sl: ['sick leave', 'station leave'],
+    ci: ['chief instructor'],
+    mech: ['feme', 'elec & mech', 'mechanical'],
+    elec: ['feme', 'elec & mech', 'electrical'],
+    cmeit: ['cme-it', 'information technology'],
+    it: ['cme-it', 'it cell', 'information technology']
+};
+
+function _tokenMatchesSuggestion(lowerVal, tok) {
+    if (lowerVal.indexOf(tok) !== -1) return true;
+    const aliases = COMBO_SHORTHAND_ALIASES[tok];
+    if (!aliases) return false;
+    for (let i = 0; i < aliases.length; i++) {
+        if (lowerVal.indexOf(aliases[i]) !== -1) return true;
+    }
+    return false;
+}
+
+function _filterAndRankSuggestions(category, query) {
+    const items = Array.isArray(fieldSuggestionsCache[category]) ? fieldSuggestionsCache[category] : [];
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) {
+        return items.slice(0, 14);
+    }
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const matches = [];
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const lowerVal = String(item.value || '').toLowerCase();
+        let allHit = true;
+        for (let t = 0; t < tokens.length; t++) {
+            if (!_tokenMatchesSuggestion(lowerVal, tokens[t])) {
+                allHit = false;
+                break;
+            }
+        }
+        if (!allHit) continue;
+        // Browser-bar style boost: prefix match first, then word-start match, preserving frecency order
+        let matchBonus = 0;
+        if (lowerVal.indexOf(q) === 0) {
+            matchBonus = 200;
+        } else if (lowerVal.indexOf(' ' + q) !== -1 || lowerVal.indexOf('/' + q) !== -1) {
+            matchBonus = 100;
+        }
+        matches.push({ item: item, rankScore: matchBonus + Number(item.score || 0) });
+    }
+    matches.sort((a, b) => b.rankScore - a.rankScore);
+    return matches.slice(0, 14).map(m => m.item);
+}
+
+function closeAllSmartCombos(exceptMenu) {
+    document.querySelectorAll('.smart-combo-menu.is-open').forEach(menu => {
+        if (exceptMenu && menu === exceptMenu) return;
+        menu.classList.remove('is-open');
+        const wrap = menu.parentElement;
+        if (wrap) {
+            const btn = wrap.querySelector('.smart-combo-toggle');
+            if (btn) btn.classList.remove('is-open');
+        }
+    });
+}
+
+function _bindComboGlobalClose() {
+    if (_comboDocClickBound) return;
+    _comboDocClickBound = true;
+    const closeIfOutside = (e) => {
+        if (!e.target || !e.target.closest || !e.target.closest('.smart-combo-wrap')) {
+            closeAllSmartCombos();
+        }
+    };
+    document.addEventListener('pointerdown', closeIfOutside, true);
+    document.addEventListener('mousedown', closeIfOutside, true);
+    document.addEventListener('click', closeIfOutside, true);
+}
+
+function attachSmartCombobox(input, fieldName) {
+    if (!input || input.dataset.smartComboAttached === '1') return;
+    const category = _getFieldCategory(fieldName);
+    if (!category) return;
+
+    _bindComboGlobalClose();
+    input.dataset.smartComboAttached = '1';
+    input.setAttribute('autocomplete', 'off');
+    input.removeAttribute('list');
+
+    const parent = input.parentElement;
+    if (!parent) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'smart-combo-wrap';
+    if (input.tagName && input.tagName.toLowerCase() === 'textarea') {
+        wrap.className += ' smart-combo-wrap--textarea';
+    }
+    parent.insertBefore(wrap, input);
+    wrap.appendChild(input);
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'smart-combo-toggle';
+    toggleBtn.tabIndex = -1;
+    toggleBtn.title = 'Show smart suggestions';
+    toggleBtn.setAttribute('aria-label', 'Show suggestions');
+    toggleBtn.innerHTML = '&#9662;';
+    wrap.appendChild(toggleBtn);
+
+    const menu = document.createElement('div');
+    menu.className = 'smart-combo-menu';
+    menu.setAttribute('role', 'listbox');
+    wrap.appendChild(menu);
+
+    const isMulti = _isMultiValueField(fieldName);
+    let activeIdx = -1;
+    let currentItems = [];
+    let stashedTypedValue = '';
+    let _suppressInputOpen = false;
+
+    function closeMenu() {
+        activeIdx = -1;
+        menu.classList.remove('is-open');
+        toggleBtn.classList.remove('is-open');
+    }
+
+    function setRawInputValue(val) {
+        _suppressInputOpen = true;
+        try {
+            input.value = val;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        } finally {
+            _suppressInputOpen = false;
+        }
+    }
+
+    function commitSuggestion(chosenValue) {
+        _suppressInputOpen = true;
+        try {
+            _applyValueToInput(input, chosenValue, isMulti);
+            stashedTypedValue = input.value;
+        } finally {
+            _suppressInputOpen = false;
+        }
+        if (typeof input.setSelectionRange === 'function') {
+            const len = String(input.value || '').length;
+            try {
+                input.setSelectionRange(len, len);
+            } catch (err) {
+                // ignore non-text inputs
+            }
+        }
+    }
+
+    function renderMenu(showAll) {
+        const cat = _getFieldCategory(fieldName);
+        const query = showAll ? '' : _getQueryTokenForInput(input, isMulti);
+        currentItems = _filterAndRankSuggestions(cat, query);
+        activeIdx = -1;
+
+        menu.innerHTML = '';
+        if (currentItems.length === 0) {
+            if (!showAll) {
+                return false;
+            }
+            const empty = document.createElement('div');
+            empty.className = 'smart-combo-empty';
+            empty.textContent = 'No saved options yet';
+            menu.appendChild(empty);
+            return true;
+        }
+
+        currentItems.forEach((item) => {
+            const row = document.createElement('div');
+            row.className = 'smart-combo-item';
+            row.setAttribute('role', 'option');
+
+            const main = document.createElement('div');
+            main.className = 'smart-combo-item-main';
+            main.title = item.value;
+            main.innerHTML = _highlightMatchHtml(item.value, query);
+
+            const badges = document.createElement('div');
+            badges.className = 'smart-combo-badges';
+
+            if (item.is_pinned) {
+                const b = document.createElement('span');
+                b.className = 'smart-combo-badge smart-combo-badge--pin';
+                b.textContent = 'Pinned';
+                badges.appendChild(b);
+            }
+            if (item.is_global) {
+                const b = document.createElement('span');
+                b.className = 'smart-combo-badge smart-combo-badge--global';
+                b.textContent = 'Default';
+                badges.appendChild(b);
+            }
+            if (item.use_count > 0) {
+                const b = document.createElement('span');
+                b.className = 'smart-combo-badge';
+                b.textContent = `${item.use_count}x`;
+                badges.appendChild(b);
+            }
+
+            const canDelete = !item.is_global || Boolean(window.IS_ADMIN);
+            if (canDelete) {
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'smart-combo-del';
+                delBtn.title = 'Remove option';
+                delBtn.innerHTML = '&times;';
+                delBtn.addEventListener('mousedown', (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                });
+                delBtn.addEventListener('click', async (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    await deleteFieldSuggestion(item.id, true);
+                    if (!renderMenu(showAll)) {
+                        closeMenu();
+                    }
+                });
+                badges.appendChild(delBtn);
+            }
+
+            row.appendChild(main);
+            row.appendChild(badges);
+
+            row.addEventListener('mousedown', (ev) => {
+                if (ev.target && ev.target.closest && ev.target.closest('.smart-combo-del')) return;
+                ev.preventDefault();
+                commitSuggestion(item.value);
+                closeAllSmartCombos();
+            });
+
+            menu.appendChild(row);
+        });
+        return true;
+    }
+
+    function openMenu(showAll) {
+        closeAllSmartCombos(menu);
+        const hasContent = renderMenu(showAll);
+        if (!hasContent) {
+            closeMenu();
+            return;
+        }
+        menu.classList.add('is-open');
+        toggleBtn.classList.add('is-open');
+    }
+
+    function updateActiveRow(previewIntoInput) {
+        const rows = menu.querySelectorAll('.smart-combo-item');
+        rows.forEach((r, idx) => {
+            if (idx === activeIdx) {
+                r.classList.add('is-active');
+                if (typeof r.scrollIntoView === 'function') {
+                    r.scrollIntoView({ block: 'nearest' });
+                }
+            } else {
+                r.classList.remove('is-active');
+            }
+        });
+        if (previewIntoInput) {
+            if (activeIdx >= 0 && currentItems[activeIdx]) {
+                _suppressInputOpen = true;
+                try {
+                    _applyValueToInput(input, currentItems[activeIdx].value, isMulti);
+                } finally {
+                    _suppressInputOpen = false;
+                }
+            } else if (activeIdx === -1) {
+                setRawInputValue(stashedTypedValue);
+            }
+        }
+    }
+
+    toggleBtn.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+    });
+
+    toggleBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (menu.classList.contains('is-open')) {
+            closeMenu();
+        } else {
+            stashedTypedValue = String(input.value || '');
+            input.focus();
+            openMenu(true);
+        }
+    });
+
+    input.addEventListener('input', () => {
+        if (_suppressInputOpen) return;
+        stashedTypedValue = String(input.value || '');
+        const q = _getQueryTokenForInput(input, isMulti);
+        if (q.length > 0 || menu.classList.contains('is-open')) {
+            openMenu(false);
+        }
+    });
+
+    input.addEventListener('focus', () => {
+        stashedTypedValue = String(input.value || '');
+        const items = fieldSuggestionsCache[_getFieldCategory(fieldName)] || [];
+        if (items.length > 0 && !stashedTypedValue.trim()) {
+            openMenu(true);
+        }
+    });
+
+    input.addEventListener('blur', (ev) => {
+        if (ev && ev.relatedTarget && wrap.contains(ev.relatedTarget)) {
+            return;
+        }
+        setTimeout(() => {
+            if (!wrap.contains(document.activeElement)) {
+                closeMenu();
+            }
+        }, 80);
+    });
+
+    input.addEventListener('keydown', (ev) => {
+        const isOpen = menu.classList.contains('is-open');
+        if (ev.key === 'ArrowDown') {
+            ev.preventDefault();
+            if (!isOpen) {
+                stashedTypedValue = String(input.value || '');
+                openMenu(!stashedTypedValue.trim());
+            }
+            if (currentItems.length > 0) {
+                if (activeIdx === -1) {
+                    stashedTypedValue = String(input.value || '');
+                    activeIdx = 0;
+                } else if (activeIdx >= currentItems.length - 1) {
+                    activeIdx = -1;
+                } else {
+                    activeIdx += 1;
+                }
+                updateActiveRow(true);
+            }
+        } else if (ev.key === 'ArrowUp') {
+            if (!isOpen) {
+                stashedTypedValue = String(input.value || '');
+                openMenu(!stashedTypedValue.trim());
+            }
+            if (currentItems.length > 0) {
+                ev.preventDefault();
+                if (activeIdx === -1) {
+                    stashedTypedValue = String(input.value || '');
+                    activeIdx = currentItems.length - 1;
+                } else if (activeIdx <= 0) {
+                    activeIdx = -1;
+                } else {
+                    activeIdx -= 1;
+                }
+                updateActiveRow(true);
+            }
+        } else if (ev.key === 'Tab') {
+            if (isOpen && activeIdx >= 0 && currentItems[activeIdx]) {
+                ev.preventDefault();
+                commitSuggestion(currentItems[activeIdx].value);
+                closeMenu();
+            } else {
+                closeMenu();
+            }
+        } else if (ev.key === 'Enter') {
+            if (isOpen && activeIdx >= 0 && currentItems[activeIdx]) {
+                ev.preventDefault();
+                commitSuggestion(currentItems[activeIdx].value);
+                closeMenu();
+            } else if (isOpen) {
+                closeMenu();
+            }
+        } else if (ev.key === 'Escape') {
+            if (isOpen) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                if (activeIdx >= 0) {
+                    setRawInputValue(stashedTypedValue);
+                }
+                closeMenu();
+            }
+        }
+    });
+}
+
+function attachStaticStudioComboboxes() {
+    const staticFields = [
+        'from_name',
+        'from_rank',
+        'from_appointment',
+        'from_authority',
+        'from_department',
+        'station'
+    ];
+    staticFields.forEach(fname => {
+        const el = document.getElementById(`doc_field_${fname}`);
+        if (el) attachSmartCombobox(el, fname);
+    });
+}
+
+async function loadFieldSuggestions(docType) {
+    try {
+        const qs = docType ? `?doc_type=${encodeURIComponent(docType)}` : '';
+        const resp = await fetch(`/api/field-suggestions/${qs}`, { cache: 'no-store' });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (data.suggestions) fieldSuggestionsCache = data.suggestions;
+        if (Array.isArray(data.categories) && data.categories.length > 0) {
+            suggestionCategoriesMeta = data.categories;
+        }
+        if (data.field_map) suggestionFieldMap = data.field_map;
+        if (typeof data.is_admin === 'boolean') window.IS_ADMIN = data.is_admin;
+        _populateSuggestionCategorySelect();
+        renderSuggestionManagerList();
+    } catch (err) {
+        console.warn('Could not load field suggestions:', err);
+    }
+}
+
+function _populateSuggestionCategorySelect() {
+    const sel = document.getElementById('suggCategorySelect');
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = '';
+    suggestionCategoriesMeta.forEach(cat => {
+        const opt = document.createElement('option');
+        opt.value = cat.key;
+        opt.textContent = cat.label;
+        sel.appendChild(opt);
+    });
+    if (prev && suggestionCategoriesMeta.some(c => c.key === prev)) {
+        sel.value = prev;
+    }
+}
+
+function switchProfileModalTab(tabName) {
+    const target = tabName === 'dropdowns' ? 'dropdowns' : 'credentials';
+    const btnCreds = document.getElementById('profTabBtnCreds');
+    const btnDrop = document.getElementById('profTabBtnDropdowns');
+    const panelCreds = document.getElementById('profileSettingsForm');
+    const panelDrop = document.getElementById('profileDropdownManager');
+
+    if (btnCreds) btnCreds.classList.toggle('active', target === 'credentials');
+    if (btnDrop) btnDrop.classList.toggle('active', target === 'dropdowns');
+    if (panelCreds) panelCreds.classList.toggle('active', target === 'credentials');
+    if (panelDrop) panelDrop.classList.toggle('active', target === 'dropdowns');
+
+    if (target === 'dropdowns') {
+        _populateSuggestionCategorySelect();
+        renderSuggestionManagerList();
+    }
+}
+
+function _setSuggestionFeedback(text, isError) {
+    const el = document.getElementById('suggMgrFeedback');
+    if (!el) return;
+    if (!text) {
+        el.style.display = 'none';
+        el.textContent = '';
+        return;
+    }
+    el.style.display = 'block';
+    el.textContent = text;
+    el.style.color = isError ? '#f87171' : '#34d399';
+}
+
+function renderSuggestionManagerList() {
+    const listEl = document.getElementById('suggManagerList');
+    const catSel = document.getElementById('suggCategorySelect');
+    const searchEl = document.getElementById('suggSearchInput');
+    if (!listEl || !catSel) return;
+
+    const category = catSel.value || (suggestionCategoriesMeta[0] ? suggestionCategoriesMeta[0].key : 'recipient');
+    const query = searchEl ? searchEl.value.trim().toLowerCase() : '';
+    const rawItems = Array.isArray(fieldSuggestionsCache[category]) ? fieldSuggestionsCache[category] : [];
+    const items = query
+        ? rawItems.filter(it => String(it.value || '').toLowerCase().indexOf(query) !== -1)
+        : rawItems;
+
+    listEl.innerHTML = '';
+    if (items.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'smart-combo-empty';
+        empty.textContent = query ? 'No saved options match your filter.' : 'No saved options in this category yet.';
+        listEl.appendChild(empty);
+        return;
+    }
+
+    items.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'sugg-mgr-item';
+
+        const info = document.createElement('div');
+        info.className = 'sugg-mgr-item-info';
+
+        if (_suggEditingId === item.id) {
+            const editRow = document.createElement('div');
+            editRow.className = 'sugg-add-row';
+            const editInput = document.createElement('input');
+            editInput.type = 'text';
+            editInput.className = 'sec-input sugg-edit-input';
+            editInput.id = `suggEditInput_${item.id}`;
+            editInput.value = item.value;
+            editInput.maxLength = 255;
+            editInput.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    saveEditFieldSuggestion(item.id);
+                } else if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    _suggEditingId = null;
+                    renderSuggestionManagerList();
+                }
+            });
+            editRow.appendChild(editInput);
+            info.appendChild(editRow);
+        } else {
+            const valDiv = document.createElement('div');
+            valDiv.className = 'sugg-mgr-value';
+            valDiv.textContent = item.value;
+            info.appendChild(valDiv);
+        }
+
+        const meta = document.createElement('div');
+        meta.className = 'sugg-mgr-meta';
+        if (item.is_global) {
+            meta.innerHTML += '<span class="smart-combo-badge smart-combo-badge--global">CME Shared Default</span>';
+        } else if (item.is_default) {
+            meta.innerHTML += '<span class="smart-combo-badge">Profile Default</span>';
+        }
+        if (item.is_pinned) {
+            meta.innerHTML += '<span class="smart-combo-badge smart-combo-badge--pin">Pinned</span>';
+        }
+        const usesSpan = document.createElement('span');
+        usesSpan.textContent = `Used ${item.use_count || 0} time${item.use_count === 1 ? '' : 's'}`;
+        meta.appendChild(usesSpan);
+        info.appendChild(meta);
+
+        const actions = document.createElement('div');
+        actions.className = 'sugg-mgr-actions';
+
+        const canModify = !item.is_global || Boolean(window.IS_ADMIN);
+        if (!canModify) {
+            const ro = document.createElement('span');
+            ro.className = 'smart-combo-badge';
+            ro.textContent = 'Admin-managed';
+            actions.appendChild(ro);
+        } else if (_suggEditingId === item.id) {
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'sugg-act-btn';
+            saveBtn.textContent = 'Save';
+            saveBtn.onclick = () => saveEditFieldSuggestion(item.id);
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'sugg-act-btn';
+            cancelBtn.textContent = 'Cancel';
+            cancelBtn.onclick = () => {
+                _suggEditingId = null;
+                renderSuggestionManagerList();
+            };
+            actions.appendChild(saveBtn);
+            actions.appendChild(cancelBtn);
+        } else {
+            const pinBtn = document.createElement('button');
+            pinBtn.type = 'button';
+            pinBtn.className = 'sugg-act-btn' + (item.is_pinned ? ' is-pinned' : '');
+            pinBtn.textContent = item.is_pinned ? 'Unpin' : 'Pin';
+            pinBtn.onclick = () => togglePinFieldSuggestion(item.id, !item.is_pinned);
+
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'sugg-act-btn';
+            editBtn.textContent = 'Edit';
+            editBtn.onclick = () => startEditFieldSuggestion(item.id);
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'sugg-act-btn sugg-act-btn--danger';
+            delBtn.textContent = 'Delete';
+            delBtn.onclick = () => deleteFieldSuggestion(item.id, false);
+
+            actions.appendChild(pinBtn);
+            actions.appendChild(editBtn);
+            actions.appendChild(delBtn);
+        }
+
+        row.appendChild(info);
+        row.appendChild(actions);
+        listEl.appendChild(row);
+    });
+}
+
+async function handleAddFieldSuggestion() {
+    const catSel = document.getElementById('suggCategorySelect');
+    const valInput = document.getElementById('suggNewValueInput');
+    const pinChk = document.getElementById('suggNewPinned');
+    const globalChk = document.getElementById('suggNewGlobal');
+    if (!catSel || !valInput) return;
+
+    const value = valInput.value.trim();
+    if (!value) {
+        _setSuggestionFeedback('Enter a value to add.', true);
+        valInput.focus();
+        return;
+    }
+
+    const payload = {
+        category: catSel.value,
+        value: value,
+        is_pinned: Boolean(pinChk && pinChk.checked),
+        is_global: Boolean(window.IS_ADMIN && globalChk && globalChk.checked)
+    };
+
+    try {
+        const resp = await fetch('/api/field-suggestions/add/', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': getCsrfToken()
+            },
+            body: JSON.stringify(payload)
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.status !== 'ok') {
+            _setSuggestionFeedback(data.error || 'Could not add option.', true);
+            return;
+        }
+        valInput.value = '';
+        if (pinChk) pinChk.checked = false;
+        if (globalChk) globalChk.checked = false;
+        _setSuggestionFeedback('Option saved to dropdown.', false);
+        await loadFieldSuggestions(currentDocType || '');
+    } catch (err) {
+        _setSuggestionFeedback('Error saving option: ' + err.message, true);
+    }
+}
+
+function startEditFieldSuggestion(id) {
+    _suggEditingId = id;
+    renderSuggestionManagerList();
+    const inp = document.getElementById(`suggEditInput_${id}`);
+    if (inp) {
+        inp.focus();
+        inp.select();
+    }
+}
+
+async function saveEditFieldSuggestion(id) {
+    const inp = document.getElementById(`suggEditInput_${id}`);
+    if (!inp) return;
+    const newValue = inp.value.trim();
+    if (!newValue) {
+        _setSuggestionFeedback('Value cannot be empty.', true);
+        return;
+    }
+    try {
+        const resp = await fetch(`/api/field-suggestions/${id}/update/`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': getCsrfToken()
+            },
+            body: JSON.stringify({ value: newValue })
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.status !== 'ok') {
+            _setSuggestionFeedback(data.error || 'Failed to update option.', true);
+            return;
+        }
+        _suggEditingId = null;
+        _setSuggestionFeedback('Option updated.', false);
+        await loadFieldSuggestions(currentDocType || '');
+    } catch (err) {
+        _setSuggestionFeedback('Update failed: ' + err.message, true);
+    }
+}
+
+async function togglePinFieldSuggestion(id, newPinnedState) {
+    try {
+        const resp = await fetch(`/api/field-suggestions/${id}/update/`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': getCsrfToken()
+            },
+            body: JSON.stringify({ is_pinned: newPinnedState })
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.status !== 'ok') {
+            _setSuggestionFeedback(data.error || 'Failed to update pin status.', true);
+            return;
+        }
+        _setSuggestionFeedback(newPinnedState ? 'Pinned to top.' : 'Unpinned.', false);
+        await loadFieldSuggestions(currentDocType || '');
+    } catch (err) {
+        _setSuggestionFeedback('Pin toggle failed: ' + err.message, true);
+    }
+}
+
+async function deleteFieldSuggestion(id, silent) {
+    try {
+        const resp = await fetch(`/api/field-suggestions/${id}/delete/`, {
+            method: 'POST',
+            headers: { 'X-CSRFToken': getCsrfToken() }
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.status !== 'ok') {
+            if (!silent) _setSuggestionFeedback(data.error || 'Could not remove option.', true);
+            return;
+        }
+        if (!silent) {
+            _setSuggestionFeedback('Option removed.', false);
+        } else {
+            showToast('Removed suggestion from dropdown', 'info');
+        }
+        await loadFieldSuggestions(currentDocType || '');
+    } catch (err) {
+        if (!silent) _setSuggestionFeedback('Delete failed: ' + err.message, true);
+    }
+}
+
+window.loadFieldSuggestions = loadFieldSuggestions;
+window.switchProfileModalTab = switchProfileModalTab;
+window.renderSuggestionManagerList = renderSuggestionManagerList;
+window.handleAddFieldSuggestion = handleAddFieldSuggestion;
+window.startEditFieldSuggestion = startEditFieldSuggestion;
+window.saveEditFieldSuggestion = saveEditFieldSuggestion;
+window.togglePinFieldSuggestion = togglePinFieldSuggestion;
+window.deleteFieldSuggestion = deleteFieldSuggestion;
+window.closeAllSmartCombos = closeAllSmartCombos;
+
+/* =========================================================================
+   COLLAPSIBLE & RESIZABLE DOCUMENT STUDIO FORMULATION SIDEBAR
+   ========================================================================= */
+
+const STUDIO_FORM_WIDTH_KEY = 'sarvatra_studio_form_width';
+const STUDIO_FORM_COLLAPSED_KEY = 'sarvatra_studio_form_collapsed';
+
+function _applyStudioSidebarWidth(pxWidth) {
+    const grid = document.getElementById('studioGrid');
+    if (!grid) return;
+    const clamped = Math.max(250, Math.min(640, Math.round(pxWidth)));
+    grid.style.setProperty('--studio-form-width', `${clamped}px`);
+    return clamped;
+}
+
+function toggleStudioFormSidebar(forceCollapsed) {
+    const grid = document.getElementById('studioGrid');
+    if (!grid) return;
+    const shouldCollapse = typeof forceCollapsed === 'boolean'
+        ? forceCollapsed
+        : !grid.classList.contains('is-sidebar-collapsed');
+    grid.classList.toggle('is-sidebar-collapsed', shouldCollapse);
+    try {
+        localStorage.setItem(STUDIO_FORM_COLLAPSED_KEY, shouldCollapse ? '1' : '0');
+    } catch (err) {
+        // ignore storage restrictions
+    }
+}
+
+function resetStudioFormSidebarWidth() {
+    const applied = _applyStudioSidebarWidth(350);
+    try {
+        localStorage.removeItem(STUDIO_FORM_WIDTH_KEY);
+    } catch (err) {
+        // ignore
+    }
+    return applied;
+}
+
+function initStudioSidebarLayout() {
+    const grid = document.getElementById('studioGrid');
+    const resizer = document.getElementById('studioSidebarResizer');
+    if (!grid) return;
+
+    try {
+        const savedWidth = parseInt(localStorage.getItem(STUDIO_FORM_WIDTH_KEY) || '', 10);
+        if (!isNaN(savedWidth) && savedWidth >= 250 && savedWidth <= 640) {
+            _applyStudioSidebarWidth(savedWidth);
+        }
+        const savedCollapsed = localStorage.getItem(STUDIO_FORM_COLLAPSED_KEY) === '1';
+        if (savedCollapsed) {
+            grid.classList.add('is-sidebar-collapsed');
+        }
+    } catch (err) {
+        // ignore storage errors
+    }
+
+    if (!resizer || resizer.dataset.resizeBound === '1') return;
+    resizer.dataset.resizeBound = '1';
+
+    let isDragging = false;
+
+    const onMove = (clientX) => {
+        if (!isDragging) return;
+        const rect = grid.getBoundingClientRect();
+        const maxAllowed = Math.max(280, Math.min(640, rect.width - 340));
+        const nextWidth = Math.max(250, Math.min(maxAllowed, clientX - rect.left));
+        _applyStudioSidebarWidth(nextWidth);
+    };
+
+    const stopDrag = () => {
+        if (!isDragging) return;
+        isDragging = false;
+        resizer.classList.remove('is-dragging');
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        const computed = parseInt(grid.style.getPropertyValue('--studio-form-width'), 10);
+        if (!isNaN(computed)) {
+            try {
+                localStorage.setItem(STUDIO_FORM_WIDTH_KEY, String(computed));
+            } catch (err) {
+                // ignore
+            }
+        }
+    };
+
+    resizer.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        isDragging = true;
+        resizer.classList.add('is-dragging');
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'col-resize';
+    });
+
+    document.addEventListener('mousemove', (ev) => {
+        if (isDragging) onMove(ev.clientX);
+    });
+    document.addEventListener('mouseup', stopDrag);
+
+    resizer.addEventListener('touchstart', (ev) => {
+        if (ev.touches && ev.touches[0]) {
+            isDragging = true;
+            resizer.classList.add('is-dragging');
+        }
+    }, { passive: true });
+    document.addEventListener('touchmove', (ev) => {
+        if (isDragging && ev.touches && ev.touches[0]) {
+            onMove(ev.touches[0].clientX);
+        }
+    }, { passive: true });
+    document.addEventListener('touchend', stopDrag);
+}
+
+window.toggleStudioFormSidebar = toggleStudioFormSidebar;
+window.resetStudioFormSidebarWidth = resetStudioFormSidebarWidth;
+window.autoResizeStudioPromptBar = autoResizeStudioPromptBar;

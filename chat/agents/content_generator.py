@@ -9,6 +9,7 @@ import time
 import logging
 
 from ..ollama_client import ollama_client
+from .field_extractor import polish_subject_line
 from .prompts import SYSTEM_PROMPT, build_content_prompt, build_revision_prompt
 
 logger = logging.getLogger(__name__)
@@ -24,10 +25,18 @@ def clean_subject_text(text):
 
 def naturalize_military_sentence(raw_text):
     """
-    Converts a rough bullet point into an articulate, grammatically complete
-    military staff sentence with appropriate formal phrasing.
+    Converts a rough bullet point or conversational clause into an articulate,
+    grammatically complete military staff sentence with appropriate formal phrasing.
     """
     text = raw_text.strip().lstrip('0123456789.-*• \t').strip().rstrip('. \t\n')
+    if not text:
+        return ""
+
+    # Strip informal conversational openers / causal wrappers often typed in standalone prompts
+    text = re.sub(
+        r'^(?:because|since|as|so\s+that|in\s+order\s+to|also|and\s+also|furthermore|plus|please\s+note\s+that|please|kindly|tell\s+them(?:\s+that)?|inform\s+them(?:\s+that)?|we\s+need\s+(?:to\s+)?|the\s+reason\s+is\s+(?:that\s+)?)\s+',
+        '', text, flags=re.IGNORECASE,
+    ).strip()
     if not text:
         return ""
 
@@ -319,6 +328,21 @@ def _apply_offline_revision(original_content, instruction):
     )
 
 
+def _extract_ai_subject_line(content):
+    """Strip optional `SUBJECT_LINE: ...` header emitted by LLM and return (subject, body)."""
+    if not content:
+        return '', ''
+    lines = content.splitlines()
+    first = lines[0].strip() if lines else ''
+    m = re.match(r'^(?:\*\*)?SUBJECT_LINE\s*[:\-]\s*(.+?)(?:\*\*)?$', first, flags=re.IGNORECASE)
+    if not m:
+        return '', content
+    raw_subj = m.group(1).strip(' "\'.:')
+    polished = polish_subject_line(raw_subj) or raw_subj
+    body = '\n'.join(lines[1:]).lstrip('\r\n').strip()
+    return polished, body
+
+
 def generate_content(doc_type, fields, model_name=None):
     """
     Make ONE LLM call to generate document body content.
@@ -371,16 +395,22 @@ def generate_content(doc_type, fields, model_name=None):
     generation_time = time.time() - start_time
     content = ''.join(full_response).strip()
 
+    suggested_subject = ''
     # If stream returned an error message, fall back to smart engine
     if final_metrics.get('error') or not content or content.startswith('[Error communicating with '):
         logger.warning("Ollama call failed. Utilizing military drafting engine.")
         content = generate_fallback_paragraphs(doc_type, fields)
         model_name = f"{model_name} (military engine)"
+    elif fields.get('_subject_needs_ai_polish'):
+        suggested_subject, body_after_subj = _extract_ai_subject_line(content)
+        if body_after_subj:
+            content = body_after_subj
 
     logger.info(f"Generated {doc_type} content in {generation_time:.1f}s using {model_name}")
 
     return {
         'content': content,
+        'suggested_subject': suggested_subject,
         'model': model_name,
         'generation_time': round(generation_time, 2),
         'metrics': final_metrics,

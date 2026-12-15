@@ -22,11 +22,23 @@ from pathlib import Path
 from django.conf import settings
 from django.core.files.base import ContentFile
 
-from .models import Conversation, Message, UploadedFile, UserProfile, GeneratedDocument
+from .models import Conversation, Message, UploadedFile, UserProfile, GeneratedDocument, FieldSuggestion
 from .forms import UserRegistrationForm, UserLoginForm
 from .ollama_client import ollama_client
 from .file_parser import extract_search_sections, extract_text_from_file
 from . import hosted_search
+from .field_suggestions import (
+    SUGGESTION_CATEGORIES,
+    VALID_CATEGORIES,
+    FIELD_TO_CATEGORY,
+    is_admin_user,
+    get_ranked_suggestions,
+    upsert_suggestion,
+    record_field_suggestions_usage,
+    serialize_suggestion,
+    compute_frecency_score,
+    normalize_suggestion_value,
+)
 
 # Document Agent & Engine imports
 from .agents.keyword_detector import (
@@ -168,6 +180,7 @@ def chat_home(request, conversation_id=None):
         'recent_documents': recent_documents,
         'pending_generation': pending_generation,
         'pending_content': pending_content,
+        'is_admin': is_admin_user(user),
     }
     return render(request, 'chat/index.html', context)
 
@@ -857,8 +870,8 @@ def generate_document_api(request):
     model_name = data.get('model_name')
     conversation_id = data.get('conversation_id')
 
-    if not doc_type or (not collected_fields and doc_type != 'weekly_report'):
-        return JsonResponse({'error': 'Missing doc_type or collected_fields'}, status=400)
+    if not doc_type or not isinstance(collected_fields, dict):
+        return JsonResponse({'error': 'Missing or invalid doc_type'}, status=400)
 
     conversation = None
     if conversation_id:
@@ -872,9 +885,13 @@ def generate_document_api(request):
         collected_fields['_signature_asset_id'] = 'none'
         collected_fields['_no_signature'] = True
 
+    prompt_instruction = str(data.get('prompt_instruction') or '').strip()
+
     session_data = {
         'doc_type': doc_type,
         'collected_fields': collected_fields,
+        'prompt_instruction': prompt_instruction,
+        'date_explicitly_set': bool(data.get('date_explicitly_set', False)),
     }
 
     security_pin = data.get('security_pin', '').strip()
@@ -888,6 +905,7 @@ def generate_document_api(request):
             model_name=model_name,
             conversation=conversation,
         )
+        record_field_suggestions_usage(request.user, doc_type, doc_info.get('fields') or collected_fields)
 
         if security_pin and len(security_pin) >= 4:
             doc_obj = GeneratedDocument.objects.get(id=doc_info['document_id'])
@@ -973,6 +991,7 @@ def update_document_text_api(request, document_id):
     if isinstance(incoming_fields, dict):
         fields.update({key: value for key, value in incoming_fields.items() if not key.startswith('_')})
         doc.fields_json = json.dumps(fields)
+        record_field_suggestions_usage(request.user, doc.document_type, incoming_fields)
     new_title = suggest_document_title(doc.document_type, fields, content)
     if new_title and (not doc.title or doc.title.strip().lower() in ('untitled', 'untitled document') or isinstance(incoming_fields, dict)):
         doc.title = str(new_title)[:255]
@@ -1580,3 +1599,122 @@ def toggle_document_final_api(request, document_id):
         'is_final': doc.is_final,
         'message': 'Document marked as FINAL (DRAFT watermark removed).' if doc.is_final else 'Document marked as DRAFT.'
     })
+
+
+# ==============================================================================
+# Smart Dropdown Field Suggestions APIs (Per-Profile + Admin Shared Defaults)
+# ==============================================================================
+
+@login_required
+@require_GET
+def list_field_suggestions_api(request):
+    """Return smart-ranked suggestions for the current user's profile + admin shared defaults."""
+    category = (request.GET.get('category') or '').strip()
+    doc_type = (request.GET.get('doc_type') or '').strip()
+    if category and category not in VALID_CATEGORIES:
+        return JsonResponse({'error': 'Invalid suggestion category'}, status=400)
+
+    suggestions = get_ranked_suggestions(request.user, category=category or None, doc_type=doc_type)
+    return JsonResponse({
+        'suggestions': suggestions,
+        'categories': SUGGESTION_CATEGORIES,
+        'field_map': FIELD_TO_CATEGORY,
+        'is_admin': is_admin_user(request.user),
+    })
+
+
+@login_required
+@require_POST
+def add_field_suggestion_api(request):
+    """Add a new personal or (admin-only) shared dropdown suggestion."""
+    try:
+        data = json.loads(request.body.decode('utf-8'))
+    except Exception:
+        return JsonResponse({'error': 'Invalid JSON body'}, status=400)
+
+    category = (data.get('category') or '').strip()
+    value = (data.get('value') or '').strip()
+    is_pinned = bool(data.get('is_pinned', False))
+    is_global = bool(data.get('is_global', False))
+
+    if category not in VALID_CATEGORIES:
+        return JsonResponse({'error': 'Invalid suggestion category'}, status=400)
+    if not value:
+        return JsonResponse({'error': 'Suggestion value cannot be empty'}, status=400)
+    if is_global and not is_admin_user(request.user):
+        return JsonResponse({'error': 'Only administrators can add shared CME defaults.'}, status=403)
+
+    item = upsert_suggestion(
+        request.user,
+        category,
+        value,
+        is_pinned=is_pinned,
+        is_global=is_global,
+        is_default=is_global,
+    )
+    score = compute_frecency_score(item, timezone.now())
+    return JsonResponse({
+        'status': 'ok',
+        'suggestion': serialize_suggestion(item, score=score),
+    })
+
+
+@login_required
+@require_POST
+def update_field_suggestion_api(request, suggestion_id):
+    """Edit value or toggle pin on a personal suggestion (or shared default if admin)."""
+    item = get_object_or_404(FieldSuggestion, id=suggestion_id)
+    if item.user_id is None:
+        if not is_admin_user(request.user):
+            return JsonResponse({'error': 'Only administrators can modify shared defaults.'}, status=403)
+    elif item.user_id != request.user.id:
+        raise Http404('Suggestion not found')
+
+    try:
+        data = json.loads(request.body.decode('utf-8'))
+    except Exception:
+        return JsonResponse({'error': 'Invalid JSON body'}, status=400)
+
+    update_fields = []
+    if 'value' in data:
+        clean_val, norm_val = normalize_suggestion_value(data.get('value'))
+        if not clean_val:
+            return JsonResponse({'error': 'Suggestion value cannot be empty'}, status=400)
+        dup = FieldSuggestion.objects.filter(
+            user=item.user,
+            category=item.category,
+            normalized_value=norm_val,
+        ).exclude(pk=item.pk).exists()
+        if dup:
+            return JsonResponse({'error': 'An option with this value already exists in this category.'}, status=400)
+        item.value = clean_val[:255]
+        item.normalized_value = norm_val[:255]
+        update_fields.extend(['value', 'normalized_value'])
+
+    if 'is_pinned' in data:
+        item.is_pinned = bool(data.get('is_pinned'))
+        update_fields.append('is_pinned')
+
+    if update_fields:
+        item.save(update_fields=update_fields)
+
+    score = compute_frecency_score(item, timezone.now())
+    return JsonResponse({
+        'status': 'ok',
+        'suggestion': serialize_suggestion(item, score=score),
+    })
+
+
+@login_required
+@require_POST
+def delete_field_suggestion_api(request, suggestion_id):
+    """Delete a personal suggestion (or shared default if admin)."""
+    item = get_object_or_404(FieldSuggestion, id=suggestion_id)
+    if item.user_id is None:
+        if not is_admin_user(request.user):
+            return JsonResponse({'error': 'Only administrators can delete shared defaults.'}, status=403)
+    elif item.user_id != request.user.id:
+        raise Http404('Suggestion not found')
+
+    item.delete()
+    return JsonResponse({'status': 'ok', 'id': str(suggestion_id)})

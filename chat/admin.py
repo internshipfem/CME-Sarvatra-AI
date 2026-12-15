@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import UserProfile, Conversation, UploadedFile, Message, GeneratedDocument
+from .models import UserProfile, Conversation, UploadedFile, Message, GeneratedDocument, FieldSuggestion
 
 
 @admin.register(UserProfile)
@@ -33,3 +33,10 @@ class GeneratedDocumentAdmin(admin.ModelAdmin):
     list_display = ('title', 'document_type', 'user', 'version', 'model_used', 'generation_time', 'created_at')
     search_fields = ('title', 'document_type', 'user__username')
     list_filter = ('document_type', 'created_at')
+
+
+@admin.register(FieldSuggestion)
+class FieldSuggestionAdmin(admin.ModelAdmin):
+    list_display = ('value', 'category', 'user', 'use_count', 'is_pinned', 'is_default', 'last_used_at')
+    search_fields = ('value', 'category', 'user__username')
+    list_filter = ('category', 'is_pinned', 'is_default')
