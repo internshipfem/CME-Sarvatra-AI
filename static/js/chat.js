@@ -157,16 +157,38 @@ function setupTextareaAutoresize() {
     }
 }
 
+function getElValue(id) {
+    const el = document.getElementById(id);
+    return el ? el.value : '';
+}
+
+function getElText(id, useInnerText) {
+    const el = document.getElementById(id);
+    if (!el) return '';
+    const txt = useInnerText ? el.innerText : el.textContent;
+    return txt ? txt.trim() : '';
+}
+
 // Initialize on DOM ready
 document.addEventListener('DOMContentLoaded', () => {
-    loadSignatureAssets();
-    initSidebarState();
-    initMarkdownAndHighlighting();
-    initExistingMessages();
-    setupTextareaAutoresize();
-    setupDragAndDrop();
-    setupCopyButtonDelegation();
-    setupEventHandlers();
+    const initSteps = [
+        loadSignatureAssets,
+        initSidebarState,
+        initMarkdownAndHighlighting,
+        initExistingMessages,
+        setupTextareaAutoresize,
+        setupDragAndDrop,
+        setupCopyButtonDelegation,
+        setupEventHandlers,
+        resumePendingGenerationIfNeeded
+    ];
+    for (const step of initSteps) {
+        try {
+            step();
+        } catch (err) {
+            console.error('Initialization step failed:', err);
+        }
+    }
     if (document.querySelectorAll('.message-row').length > 0) {
         scrollToBottom();
     } else {
@@ -184,7 +206,7 @@ document.addEventListener('DOMContentLoaded', () => {
    ========================================================================== */
 
 function initMarkdownAndHighlighting() {
-    if (typeof marked !== 'undefined') {
+    if (typeof marked !== 'undefined' && typeof marked.setOptions === 'function') {
         marked.setOptions({
             breaks: true,
             gfm: true,
@@ -197,8 +219,14 @@ function renderMarkdownText(rawMarkdown) {
     if (typeof marked === 'undefined') {
         return escapeHtml(rawMarkdown).replace(/\n/g, '<br>');
     }
-    const html = marked.parse(rawMarkdown);
-    return enhanceMarkdownElements(html);
+    try {
+        const html = typeof marked.parse === 'function'
+            ? marked.parse(rawMarkdown)
+            : marked(rawMarkdown);
+        return enhanceMarkdownElements(html);
+    } catch (e) {
+        return escapeHtml(rawMarkdown).replace(/\n/g, '<br>');
+    }
 }
 
 function enhanceMarkdownElements(html) {
@@ -219,7 +247,7 @@ function enhanceMarkdownElements(html) {
         }
     }
     const tempDiv = document.createElement('div');
-    tempDiv.append(template.content);
+    tempDiv.appendChild(template.content);
 
     // 1. Enhance Code Blocks with Language Header & Copy Button
     tempDiv.querySelectorAll('pre code').forEach((codeBlock) => {
@@ -343,10 +371,11 @@ function copyCompleteMessage(buttonElement) {
     const renderedTarget = bubble.querySelector('.rendered-markdown');
     const rawScript = bubble.querySelector('.raw-markdown-data');
 
+    const rawText = rawScript ? (rawScript.tagName === 'TEXTAREA' ? rawScript.value : rawScript.textContent) : '';
     if (renderedTarget && renderedTarget.dataset.raw) {
         textToCopy = renderedTarget.dataset.raw.trim();
-    } else if (rawScript && rawScript.textContent.trim()) {
-        textToCopy = rawScript.textContent.trim();
+    } else if (rawText && rawText.trim()) {
+        textToCopy = rawText.trim();
     } else if (bubble.dataset.raw) {
         textToCopy = bubble.dataset.raw.trim();
     } else {
@@ -369,17 +398,58 @@ function initExistingMessages() {
         if (renderedTarget) {
             let raw = '';
             if (rawScript) {
-                raw = rawScript.textContent;
+                raw = rawScript.tagName === 'TEXTAREA' ? rawScript.value : rawScript.textContent;
             } else {
                 raw = bubble.getAttribute('data-raw') || '';
             }
             if (raw) {
                 // Unescape any escaped unicode newlines or literals
                 raw = raw.replace(/\\u000A/g, '\n').replace(/\\u000a/g, '\n');
-                renderedTarget.innerHTML = renderMarkdownText(raw);
+                try {
+                    renderedTarget.innerHTML = renderMarkdownText(raw);
+                    renderedTarget.dataset.raw = raw;
+                } catch (e) {
+                    renderedTarget.innerHTML = '<p style="white-space: pre-wrap;">' + escapeHtml(raw) + '</p>';
+                }
             }
         }
     });
+}
+
+function resumePendingGenerationIfNeeded() {
+    const pendingRow = document.getElementById('pendingAssistantRow');
+    if (!pendingRow || !activeConversationId) return;
+
+    const bubbleTarget = pendingRow.querySelector('.rendered-markdown');
+    const metricsContainer = pendingRow.querySelector('.message-metrics-bar');
+    if (!bubbleTarget) return;
+
+    const poll = async () => {
+        try {
+            const resp = await fetch(`/api/conversations/${activeConversationId}/pending/`, {
+                cache: 'no-store'
+            });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            if (data.content) {
+                bubbleTarget.innerHTML = renderMarkdownText(data.content);
+                bubbleTarget.dataset.raw = data.content;
+                scrollToBottom();
+            }
+            if (!data.pending) {
+                if (data.metrics && metricsContainer) {
+                    displayPerformanceTelemetry(metricsContainer, data.metrics);
+                }
+                pendingRow.removeAttribute('id');
+                return;
+            }
+        } catch (err) {
+            console.warn('Pending generation poll failed:', err);
+        }
+        setTimeout(poll, 800);
+    };
+
+    setTimeout(poll, 400);
 }
 
 function copyToClipboard(text, buttonElement) {
@@ -443,8 +513,8 @@ async function sendMessage() {
     const stationChange = prompt.match(/^(?:change|set|update)\s+(?:the\s+)?station\s+to\s+(.+?)(?=\s+and\s+(?:keep|leave|change|set|update)\b|[.;]?$)/i);
     const reviseStation = selectedDraft && stationChange && !stagedFiles.length;
     if (reviseStation) {
-        const oldStation = document.getElementById('docPaperStation')?.textContent?.trim() || '(blank)';
-        const title = document.getElementById('docPaperSubject')?.textContent?.trim() || 'Selected draft';
+        const oldStation = getElText('docPaperStation', false) || '(blank)';
+        const title = getElText('docPaperSubject', false) || 'Selected draft';
         if (!window.confirm(`${title}\nStation: ${oldStation} → ${stationChange[1].trim()}\nSave as a new Word version?`)) return;
     }
 
@@ -501,33 +571,58 @@ async function sendMessage() {
     renderStagedFiles();
 
     // Append User Message to UI
-    appendUserMessageToUI(prompt, currentFiles);
+    const userRow = appendUserMessageToUI(prompt, currentFiles);
     textarea.value = '';
     autoResizeTextarea(textarea);
 
     // Create Assistant Message Placeholder
     const assistantRow = createAssistantMessagePlaceholder();
+    const fileIds = currentFiles.map(f => f.id);
+
+    await streamChatTurn({
+        url: `/api/conversations/${activeConversationId}/send/`,
+        prompt: prompt,
+        selectedModel: selectedModel,
+        selectedDraft: selectedDraft,
+        fileIds: fileIds,
+        hasFiles: fileIds.length > 0,
+        reviseStation: reviseStation,
+        userRow: userRow,
+        assistantRow: assistantRow
+    });
+}
+
+async function streamChatTurn({
+    url,
+    prompt,
+    selectedModel,
+    selectedDraft,
+    fileIds = [],
+    hasFiles = false,
+    reviseStation = false,
+    userRow = null,
+    assistantRow
+}) {
     const bubbleTarget = assistantRow.querySelector('.rendered-markdown');
     const metricsContainer = assistantRow.querySelector('.message-metrics-bar');
 
-    // UI state: generating
     setGeneratingState(true);
     currentAbortController = new AbortController();
 
     let accumulatedText = '';
-    const fileIds = currentFiles.map(f => f.id);
 
     try {
-        const useHostedNas = document.getElementById('searchHostedNas')?.checked &&
-            !fileIds.length && !reviseStation;
-        const useFolder = !useHostedNas && nasSearch.connected && !fileIds.length && !reviseStation;
+        const hostedNasEl = document.getElementById('searchHostedNas');
+        const useHostedNas = Boolean(hostedNasEl && hostedNasEl.checked) &&
+            !hasFiles && !reviseStation;
+        const useFolder = !useHostedNas && nasSearch.connected && !hasFiles && !reviseStation;
         const passages = useFolder ? await nasSearch.find(prompt, currentAbortController.signal) : [];
         if (useFolder && !passages.length) {
             bubbleTarget.textContent = 'No matching passage was found in the supported files searched.';
             return;
         }
         nasSearch.showSources(bubbleTarget.parentElement, passages);
-        const response = await fetch(`/api/conversations/${activeConversationId}/send/`, {
+        const response = await fetch(url, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -564,13 +659,16 @@ async function sendMessage() {
             for (const line of lines) {
                 const trimmed = line.trim();
                 if (!trimmed || !trimmed.startsWith('data: ')) continue;
-                
+
                 try {
                     const payload = JSON.parse(trimmed.slice(6));
+                    if (payload.user_message_id && userRow) {
+                        userRow.dataset.messageId = String(payload.user_message_id);
+                    }
                     if (payload.nas_sources) {
                         nasSearch.showHostedSources(bubbleTarget.parentElement, payload.nas_sources);
                     }
-                    
+
                     if (payload.chunk) {
                         accumulatedText += payload.chunk;
                         bubbleTarget.innerHTML = renderMarkdownText(accumulatedText);
@@ -653,6 +751,140 @@ async function sendMessage() {
     }
 }
 
+function cancelAllMessageEdits() {
+    document.querySelectorAll('.message-row.is-editing').forEach(row => {
+        cancelEditMessage(row);
+    });
+}
+
+function startEditMessage(buttonElement) {
+    if (isGenerating) {
+        alert('Please wait for or stop the current response before editing a message.');
+        return;
+    }
+
+    const row = buttonElement.closest('.message-row.user');
+    if (!row) return;
+
+    const messageId = row.dataset.messageId;
+    if (!activeConversationId || !messageId) {
+        alert('This message is not ready to edit yet. Please wait a moment and try again.');
+        return;
+    }
+
+    const bubble = row.querySelector('.message-bubble');
+    if (!bubble) return;
+
+    cancelAllMessageEdits();
+
+    const p = bubble.querySelector('p');
+    const originalText = p ? p.textContent : bubble.textContent.trim();
+    row.dataset.originalText = originalText;
+    row.classList.add('is-editing');
+
+    bubble.innerHTML = `
+        <div class="msg-edit-box">
+            <textarea class="msg-edit-textarea" rows="3"></textarea>
+            <div class="msg-edit-actions">
+                <span class="msg-edit-hint">Chat will continue from this edited message</span>
+                <button type="button" class="btn-msg-edit-cancel">Cancel</button>
+                <button type="button" class="btn-msg-edit-save">Save &amp; Submit</button>
+            </div>
+        </div>
+    `;
+
+    const editTextarea = bubble.querySelector('.msg-edit-textarea');
+    const cancelBtn = bubble.querySelector('.btn-msg-edit-cancel');
+    const saveBtn = bubble.querySelector('.btn-msg-edit-save');
+
+    if (editTextarea) {
+        editTextarea.value = originalText;
+        editTextarea.style.height = 'auto';
+        editTextarea.style.height = Math.min(Math.max(editTextarea.scrollHeight, 70), 260) + 'px';
+        editTextarea.focus();
+        editTextarea.setSelectionRange(editTextarea.value.length, editTextarea.value.length);
+
+        editTextarea.addEventListener('input', () => {
+            editTextarea.style.height = 'auto';
+            editTextarea.style.height = Math.min(Math.max(editTextarea.scrollHeight, 70), 260) + 'px';
+        });
+
+        editTextarea.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                submitEditMessage(row);
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                cancelEditMessage(row);
+            }
+        });
+    }
+
+    if (cancelBtn) {
+        cancelBtn.addEventListener('click', () => cancelEditMessage(row));
+    }
+    if (saveBtn) {
+        saveBtn.addEventListener('click', () => submitEditMessage(row));
+    }
+}
+window.startEditMessage = startEditMessage;
+
+function cancelEditMessage(row) {
+    if (!row || !row.classList.contains('is-editing')) return;
+    const bubble = row.querySelector('.message-bubble');
+    const originalText = row.dataset.originalText || '';
+    if (bubble) {
+        bubble.innerHTML = `<p style="white-space: pre-wrap;">${escapeHtml(originalText)}</p>`;
+    }
+    row.classList.remove('is-editing');
+}
+
+async function submitEditMessage(row) {
+    if (!row || isGenerating) return;
+    const messageId = row.dataset.messageId;
+    const editTextarea = row.querySelector('.msg-edit-textarea');
+    const newPrompt = editTextarea ? editTextarea.value.trim() : '';
+
+    if (!newPrompt) {
+        alert('Message cannot be empty.');
+        if (editTextarea) editTextarea.focus();
+        return;
+    }
+    if (!activeConversationId || !messageId) {
+        cancelEditMessage(row);
+        return;
+    }
+
+    const bubble = row.querySelector('.message-bubble');
+    if (bubble) {
+        bubble.innerHTML = `<p style="white-space: pre-wrap;">${escapeHtml(newPrompt)}</p>`;
+    }
+    row.classList.remove('is-editing');
+    row.dataset.originalText = newPrompt;
+
+    // Discard all subsequent messages in the UI so the chat follows this path only
+    while (row.nextElementSibling) {
+        row.nextElementSibling.remove();
+    }
+
+    const modelSelect = document.getElementById('modelSelect');
+    const selectedModel = modelSelect ? modelSelect.value : 'llama3:latest';
+    const hasAttachments = row.querySelectorAll('.bubble-attachments .file-chip').length > 0;
+    const assistantRow = createAssistantMessagePlaceholder();
+
+    await streamChatTurn({
+        url: `/api/conversations/${activeConversationId}/messages/${messageId}/edit/`,
+        prompt: newPrompt,
+        selectedModel: selectedModel,
+        selectedDraft: null,
+        fileIds: [],
+        hasFiles: hasAttachments,
+        reviseStation: false,
+        userRow: row,
+        assistantRow: assistantRow
+    });
+}
+
 function stopGeneration() {
     if (currentAbortController) {
         currentAbortController.abort();
@@ -719,6 +951,12 @@ function appendUserMessageToUI(content, files) {
                 <p style="white-space: pre-wrap;">${escapeHtml(content)}</p>
             </div>
             <div class="message-actions-bar">
+                <button type="button" class="btn-edit-msg" title="Edit message and continue from here" onclick="startEditMessage(this)">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
+                    </svg>
+                    <span>Edit</span>
+                </button>
                 <button type="button" class="btn-copy-msg" title="Copy complete message" onclick="copyCompleteMessage(this)">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
@@ -732,6 +970,7 @@ function appendUserMessageToUI(content, files) {
 
     wrapper.appendChild(row);
     scrollToBottom();
+    return row;
 }
 
 function createAssistantMessagePlaceholder() {
@@ -2176,7 +2415,7 @@ function collectCurrentFormFields() {
     if (!fields.from_department) fields.from_department = window.USER_DEPT || 'Combat Engineering Wing';
     if (!fields.from_employee_id) fields.from_employee_id = window.USER_EMP_ID || 'EMP-001';
 
-    const lhPreset = document.getElementById('doc_field_letterhead_preset')?.value;
+    const lhPreset = getElValue('doc_field_letterhead_preset');
     if (lhPreset) {
         fields.letterhead_preset = lhPreset;
         if (LETTERHEAD_PRESETS[lhPreset]) {
@@ -2189,7 +2428,7 @@ function collectCurrentFormFields() {
     }
 
     fields.signature_style = currentPreviewSigStyle || window.USER_SIG_STYLE || 'military';
-    const sigAssetVal = activeSignatureAssetId || document.getElementById('doc_field_signature_asset')?.value || '';
+    const sigAssetVal = activeSignatureAssetId || getElValue('doc_field_signature_asset') || '';
     if (sigAssetVal === 'none') {
         fields._signature_asset_id = 'none';
         fields._no_signature = true;
@@ -2392,7 +2631,7 @@ async function startDocumentCreation(docType, initialMessage = '') {
             if (container) {
                 const dummyDoc = {
                     doc_type: currentDocType,
-                    title: DOC_DEFINITIONS[currentDocType]?.title || 'Military Document',
+                    title: (DOC_DEFINITIONS[currentDocType] && DOC_DEFINITIONS[currentDocType].title) || 'Military Document',
                     generated_content: ''
                 };
                 container.innerHTML = renderDocumentPaperPreview(dummyDoc, collectCurrentFormFields());
@@ -2424,7 +2663,7 @@ async function submitGenerateDocument() {
     if (saveStatus) saveStatus.textContent = 'Generating...';
 
     try {
-        const selectedSigId = activeSignatureAssetId || document.getElementById('doc_field_signature_asset')?.value || '';
+        const selectedSigId = activeSignatureAssetId || getElValue('doc_field_signature_asset') || '';
         const resp = await fetch('/api/agent/generate/', {
             method: 'POST',
             headers: {
@@ -2620,57 +2859,59 @@ function extractPaperBodyText() {
 function extractPaperAllFields() {
     const fields = collectCurrentFormFields();
 
-    const org = document.getElementById('docPaperOrg')?.innerText?.trim();
+    const org = getElText('docPaperOrg', true);
     if (org) fields.organization = org;
 
-    const subHeader = document.getElementById('docPaperSub')?.innerText?.trim();
+    const subHeader = getElText('docPaperSub', true);
     if (subHeader) fields.sub_header = subHeader;
 
-    const ref = document.getElementById('docPaperRef')?.innerText?.trim();
+    const ref = getElText('docPaperRef', true);
     if (ref) fields.reference_number = ref;
 
-    const date = document.getElementById('docPaperDate')?.innerText?.trim();
+    const date = getElText('docPaperDate', true);
     if (date) fields.date = date;
 
-    const to = document.getElementById('docPaperTo')?.innerText?.trim();
+    const to = getElText('docPaperTo', true);
     if (to && !to.startsWith('[')) {
         fields.to_name = to;
         fields.to = to;
     }
 
-    const sub = document.getElementById('docPaperSubjectText')?.innerText?.trim();
+    const sub = getElText('docPaperSubjectText', true);
     if (sub && !sub.startsWith('[')) {
         fields.subject = sub;
     }
 
-    const sal = document.getElementById('docPaperSalutation')?.innerText?.trim();
+    const sal = getElText('docPaperSalutation', true);
     if (sal) fields.salutation = sal;
 
-    const encl = document.getElementById('docPaperEncl')?.innerText?.trim();
+    const encl = getElText('docPaperEncl', true);
     if (encl) fields.enclosures = encl;
 
-    const cc = document.getElementById('docPaperCc')?.innerText?.replace(/^copy to:\s*/i, '').trim();
+    const rawCc = getElText('docPaperCc', true);
+    const cc = rawCc ? rawCc.replace(/^copy to:\s*/i, '').trim() : '';
     if (cc) {
         fields.cc = cc;
         fields.cc_list = cc;
     }
 
-    const signName = document.getElementById('docPaperSignName')?.innerText?.replace(/[()]/g, '').trim();
+    const rawSignName = getElText('docPaperSignName', true);
+    const signName = rawSignName ? rawSignName.replace(/[()]/g, '').trim() : '';
     if (signName && signName !== 'Issuing Officer') fields.from_name = signName;
 
-    const signRank = document.getElementById('docPaperSignRank')?.innerText?.trim();
+    const signRank = getElText('docPaperSignRank', true);
     if (signRank) fields.from_rank = signRank;
 
-    const signApp = document.getElementById('docPaperSignAppointment')?.innerText?.trim();
+    const signApp = getElText('docPaperSignAppointment', true);
     if (signApp) fields.from_appointment = signApp;
 
-    const signAuth = document.getElementById('docPaperSignAuthority')?.innerText?.trim();
+    const signAuth = getElText('docPaperSignAuthority', true);
     if (signAuth) fields.from_authority = signAuth;
 
-    const wing = document.getElementById('docPaperWing')?.innerText?.trim();
+    const wing = getElText('docPaperWing', true);
     if (wing) fields.from_department = wing;
 
-    const station = document.getElementById('docPaperStation')?.innerText?.trim();
+    const station = getElText('docPaperStation', true);
     if (station) fields.station = station;
 
     fields.signature_style = currentPreviewSigStyle || window.USER_SIG_STYLE || 'military';
@@ -2771,17 +3012,18 @@ function getSuggestedPdfFilename() {
 
     // 1. Live form inputs (Subject / Meeting Title / Title)
     for (const id of ['doc_field_subject', 'doc_field_meeting_title', 'doc_field_title']) {
-        const val = cleanCand(document.getElementById(id)?.value);
+        const val = cleanCand(getElValue(id));
         if (val) return _sanitizePdfFilename(val);
     }
 
     // 2. Live paper preview subject or server-suggested filename
-    const paperSubj = cleanCand(document.getElementById('docPaperSubjectText')?.textContent || document.getElementById('docPaperSubj')?.textContent);
+    const paperSubj = cleanCand(getElText('docPaperSubjectText', false) || getElText('docPaperSubj', false));
     if (paperSubj) return _sanitizePdfFilename(paperSubj);
 
     // 3. Extract Title/Subject or first meaningful line from rendered body or stored content
-    const bodyText = document.getElementById('docPaperBody')?.innerText || currentGeneratedDocContent || '';
-    const typeTitle = (DOC_DEFINITIONS[currentDocType]?.title || currentDocType || 'Document').toLowerCase();
+    const paperBodyEl = document.getElementById('docPaperBody');
+    const bodyText = (paperBodyEl ? paperBodyEl.innerText : '') || currentGeneratedDocContent || '';
+    const typeTitle = ((DOC_DEFINITIONS[currentDocType] && DOC_DEFINITIONS[currentDocType].title) || currentDocType || 'Document').toLowerCase();
     for (const rawLine of bodyText.split(/\r?\n/)) {
         const line = rawLine.replace(/^[#>\-*\s]+/, '').trim();
         if (!line) continue;
@@ -2807,8 +3049,8 @@ function getSuggestedPdfFilename() {
     }
 
     // 5. Fallback to Doc Type + Ref No or Date
-    const defTitle = DOC_DEFINITIONS[currentDocType]?.title || 'Official_Document';
-    const refVal = (document.getElementById('formRefNo')?.value || '').trim();
+    const defTitle = (DOC_DEFINITIONS[currentDocType] && DOC_DEFINITIONS[currentDocType].title) || 'Official_Document';
+    const refVal = (getElValue('formRefNo') || '').trim();
     return _sanitizePdfFilename(refVal ? `${defTitle}_${refVal}` : `${defTitle}_${new Date().toISOString().slice(0, 10)}`);
 }
 
@@ -3140,7 +3382,7 @@ function renderDocumentPaperPreview(doc, fields) {
     const fromAuth = fields.from_authority || '';
     const dateStr = fields.date || 'Today';
 
-    const currentSigId = fields._signature_asset_id !== undefined ? fields._signature_asset_id : (activeSignatureAssetId || document.getElementById('doc_field_signature_asset')?.value || '');
+    const currentSigId = fields._signature_asset_id !== undefined ? fields._signature_asset_id : (activeSignatureAssetId || getElValue('doc_field_signature_asset') || '');
     let activeSigAsset = null;
     if (currentSigId && currentSigId !== 'none' && Array.isArray(userSignatureAssets)) {
         activeSigAsset = userSignatureAssets.find(s => s.id === currentSigId);
@@ -3507,7 +3749,8 @@ async function handleApplyDocumentLock() {
                 if (sidebarItem) {
                     sidebarItem.classList.add('is-locked');
                     sidebarItem.setAttribute('data-locked', 'true');
-                    sidebarItem.title = `🔒 Locked Document: ${sidebarItem.querySelector('.doc-item-title')?.textContent?.trim() || 'document'}`;
+                    const lockTitleEl = sidebarItem.querySelector('.doc-item-title');
+                    sidebarItem.title = `🔒 Locked Document: ${(lockTitleEl && lockTitleEl.textContent.trim()) || 'document'}`;
                     sidebarItem.onclick = (e) => handleDocItemClick(e, currentGeneratedDocId, true);
                     const titleEl = sidebarItem.querySelector('.doc-item-title');
                     if (titleEl && !titleEl.innerHTML.includes('sidebar-lock-badge')) {
@@ -3569,7 +3812,8 @@ async function handleRemoveDocumentLock() {
             if (sidebarItem) {
                 sidebarItem.classList.remove('is-locked');
                 sidebarItem.setAttribute('data-locked', 'false');
-                sidebarItem.title = `Click to preview ${sidebarItem.querySelector('.doc-item-title')?.textContent?.trim() || 'document'}`;
+                const unlockTitleEl = sidebarItem.querySelector('.doc-item-title');
+                sidebarItem.title = `Click to preview ${(unlockTitleEl && unlockTitleEl.textContent.trim()) || 'document'}`;
                 sidebarItem.onclick = (e) => handleDocItemClick(e, currentGeneratedDocId, false);
                 const badge = sidebarItem.querySelector('.sidebar-lock-badge');
                 if (badge) badge.remove();

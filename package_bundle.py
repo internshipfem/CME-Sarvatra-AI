@@ -15,6 +15,8 @@ EXCLUDE_DIRS = {
     'staticfiles',
     'media',
     'backups',
+    'build',
+    'dist',
 }
 
 EXCLUDE_FILES = {
@@ -23,7 +25,9 @@ EXCLUDE_FILES = {
     'db.sqlite3-journal',
     'db.sqlite3-wal',
     'db.sqlite3-shm',
-    '.gitignore'
+    '.gitignore',
+    'OllamaChat.exe',
+    'SarvatraAI.exe',
 }
 
 EXCLUDE_EXTENSIONS = {

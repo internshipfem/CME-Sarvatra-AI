@@ -18,36 +18,57 @@ const nasSearch = (() => {
         return (await response.json()).sections;
     }
 
-    document.getElementById('nasChoose').onclick = async () => {
-        if (!window.showDirectoryPicker) {
-            status.textContent = 'Folder access requires a supported browser such as Edge on localhost or HTTPS.';
-            return;
-        }
-        try {
-            folder = await window.showDirectoryPicker({ mode: 'read' });
-            status.textContent = folder.name + ' · PDF and Word files are sent to Sarvatra for text extraction.';
-            disconnect.hidden = false;
-        } catch (error) {
-            if (error.name === 'AbortError') {
-                if (!folder) status.textContent = 'No folder selected.';
-            } else {
-                status.textContent = 'Folder access was unavailable.';
+    const chooseBtn = document.getElementById('nasChoose');
+    if (chooseBtn) {
+        chooseBtn.onclick = async () => {
+            if (!window.showDirectoryPicker) {
+                if (status) status.textContent = 'Folder access requires a supported browser such as Edge on localhost or HTTPS.';
+                return;
             }
+            try {
+                folder = await window.showDirectoryPicker({ mode: 'read' });
+                if (status) status.textContent = folder.name + ' · PDF and Word files are sent to Sarvatra for text extraction.';
+                if (disconnect) disconnect.hidden = false;
+            } catch (error) {
+                if (error.name === 'AbortError') {
+                    if (!folder && status) status.textContent = 'No folder selected.';
+                } else if (status) {
+                    status.textContent = 'Folder access was unavailable.';
+                }
+            }
+        };
+    }
+    if (disconnect) {
+        disconnect.onclick = () => {
+            folder = null;
+            disconnect.hidden = true;
+            if (status) status.textContent = '';
+        };
+    }
+
+    function checkAborted(signal) {
+        if (signal && signal.aborted) {
+            const err = new Error('The operation was aborted.');
+            err.name = 'AbortError';
+            throw err;
         }
-    };
-    disconnect.onclick = () => {
-        folder = null;
-        disconnect.hidden = true;
-        status.textContent = '';
-    };
+    }
+
+    function tokenizeWords(text) {
+        try {
+            return String(text || '').toLowerCase().match(new RegExp('[\\p{L}\\p{N}]+', 'gu')) || [];
+        } catch (e) {
+            return String(text || '').toLowerCase().match(/[a-z0-9]+/g) || [];
+        }
+    }
 
     async function find(question, signal) {
         const root = folder;
-        const terms = new Set((question.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(word => !ignored.has(word)));
+        const terms = new Set(tokenizeWords(question).filter(word => !ignored.has(word)));
         const hits = [];
         let entries = 0, bytes = 0, skipped = 0;
         for await (const handle of root.values()) {
-            signal.throwIfAborted();
+            checkAborted(signal);
             if (++entries > 256) { skipped++; break; }
             if (handle.kind !== 'file' || !/\.(txt|md|markdown|csv|tsv|pdf|docx)$/i.test(handle.name)) continue;
             try {
@@ -63,7 +84,7 @@ const nasSearch = (() => {
                         // Bound long lines as well as multiline passages.
                         for (let offset = 0; offset < lines[i].length; offset += 900) {
                             const line = lines[i].slice(offset, offset + 900);
-                            const words = new Set(line.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+                            const words = new Set(tokenizeWords(line));
                             let score = 0;
                             for (const term of terms) if (words.has(term)) score++;
                             if (score && (!best || score > best.score)) {
@@ -85,7 +106,7 @@ const nasSearch = (() => {
                 skipped++;
             }
         }
-        signal.throwIfAborted();
+        checkAborted(signal);
         if (root !== folder) throw new Error('The search folder changed. Send your question again.');
         status.textContent = root.name + (skipped ? ' · partial search (access or scan limits).' : ' · search complete.');
         return hits;
@@ -111,11 +132,13 @@ const nasSearch = (() => {
                     if (!section) throw new Error();
                     const lines = section.text.split(/\r?\n/);
                     const view = document.getElementById('nasSourceText');
-                    view.replaceChildren();
+                    while (view.firstChild) view.removeChild(view.firstChild);
                     const start = Math.min(hit.line - 1, lines.length);
                     const mark = document.createElement('mark');
                     mark.textContent = lines[start] || '';
-                    view.append(lines.slice(0, start).join('\n') + '\n', mark, '\n' + lines.slice(start + 1).join('\n'));
+                    view.appendChild(document.createTextNode(lines.slice(0, start).join('\n') + '\n'));
+                    view.appendChild(mark);
+                    view.appendChild(document.createTextNode('\n' + lines.slice(start + 1).join('\n')));
                     document.getElementById('nasSourceTitle').textContent = hit.name + ' · current file';
                     document.getElementById('nasSource').showModal();
                     mark.scrollIntoView({block:'center'});
@@ -123,7 +146,8 @@ const nasSearch = (() => {
                     status.textContent = 'The source could not be opened. Check folder access or select the folder again.';
                 }
             };
-            parent.append(button, passage);
+            parent.appendChild(button);
+            parent.appendChild(passage);
         });
     }
     function showHostedSources(parent, hits) {
@@ -134,7 +158,8 @@ const nasSearch = (() => {
             link.title = hit.nas_path;
             const passage = document.createElement('blockquote');
             passage.textContent = hit.excerpt;
-            parent.append(link, passage);
+            parent.appendChild(link);
+            parent.appendChild(passage);
         });
     }
 

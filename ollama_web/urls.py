@@ -2,12 +2,21 @@
 
 Air-gapped deployment configured for standalone WSGI / Waitress / Desktop execution.
 """
+import mimetypes
 import os
 from django.contrib import admin
 from django.urls import path, include, re_path
 from django.conf import settings
 from django.conf.urls.static import static
 from django.views.static import serve
+
+# Ensure Windows air-gapped registries never serve JS/CSS as text/plain
+mimetypes.add_type('application/javascript', '.js', strict=True)
+mimetypes.add_type('application/javascript', '.mjs', strict=True)
+mimetypes.add_type('text/css', '.css', strict=True)
+mimetypes.add_type('image/png', '.png', strict=True)
+mimetypes.add_type('image/svg+xml', '.svg', strict=True)
+mimetypes.add_type('application/json', '.json', strict=True)
 
 urlpatterns = [
     path('admin/', admin.site.urls),

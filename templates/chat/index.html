@@ -352,7 +352,7 @@
                 {% endif %}
 
                 {% for msg in messages %}
-                    <div class="message-row {{ msg.role }}">
+                    <div class="message-row {{ msg.role }}" data-message-id="{{ msg.id }}">
                         <div class="message-avatar">
                             {% if msg.role == 'user' %}
                                 {{ request.user.first_name|default:request.user.username|slice:":1"|upper }}
@@ -378,8 +378,8 @@
 
                             <div class="message-bubble {% if msg.role == 'assistant' %}markdown-content{% endif %}">
                                 {% if msg.role == 'assistant' %}
-                                    <script type="text/markdown" class="raw-markdown-data">{{ msg.content }}</script>
-                                    <div class="rendered-markdown"></div>
+                                    <textarea class="raw-markdown-data" hidden>{{ msg.content }}</textarea>
+                                    <div class="rendered-markdown"><p style="white-space: pre-wrap;">{{ msg.content }}</p></div>
                                 {% else %}
                                     <p style="white-space: pre-wrap;">{{ msg.content }}</p>
                                 {% endif %}
@@ -387,6 +387,14 @@
 
                             <!-- Message Action Bar: Copy Message & Telemetry -->
                             <div class="message-actions-bar">
+                                {% if msg.role == 'user' %}
+                                    <button type="button" class="btn-edit-msg" title="Edit message and continue from here" onclick="startEditMessage(this)">
+                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
+                                        </svg>
+                                        <span>Edit</span>
+                                    </button>
+                                {% endif %}
                                 <button type="button" class="btn-copy-msg" title="Copy complete message" onclick="copyCompleteMessage(this)">
                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                         <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
@@ -423,6 +431,37 @@
                         </div>
                     </div>
                 {% endfor %}
+
+                {% if pending_generation %}
+                    <div class="message-row assistant" id="pendingAssistantRow">
+                        <div class="message-avatar"><span class="assistant-badge">AI</span></div>
+                        <div class="message-content-wrapper">
+                            <div class="message-bubble markdown-content">
+                                <div class="rendered-markdown">
+                                    {% if pending_content %}
+                                        <p style="white-space: pre-wrap;">{{ pending_content }}</p>
+                                    {% else %}
+                                        <div class="typing-indicator">
+                                            <span class="typing-dot"></span>
+                                            <span class="typing-dot"></span>
+                                            <span class="typing-dot"></span>
+                                        </div>
+                                    {% endif %}
+                                </div>
+                            </div>
+                            <div class="message-actions-bar">
+                                <button type="button" class="btn-copy-msg" title="Copy complete message" onclick="copyCompleteMessage(this)">
+                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                                    </svg>
+                                    <span>Copy</span>
+                                </button>
+                                <div class="message-metrics-bar"></div>
+                            </div>
+                        </div>
+                    </div>
+                {% endif %}
             </div>
         </div>
 
@@ -1211,6 +1250,6 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{% static 'js/nas-search.js' %}?v=3.9.1"></script>
-<script src="{% static 'js/chat.js' %}?v=3.9.1"></script>
+<script src="{% static 'js/nas-search.js' %}?v=3.9.4"></script>
+<script src="{% static 'js/chat.js' %}?v=3.9.4"></script>
 {% endblock %}

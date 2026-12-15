@@ -94,10 +94,12 @@ STEP 3: RUN THE APPLICATION
 METHOD 1: ONE-CLICK LAUNCHER (RECOMMENDED)
 -----------------------------------------
 Double-click:
-    run_app.bat
+    run_app.bat   (or start_server.bat for Waitress production server)
 
-(This automatically checks Python 3.7.9, checks Ollama models, runs migrations, 
-opens your browser to http://127.0.0.1:8000, and starts the server on 0.0.0.0:8000).
+(This checks Python, checks Ollama models, runs migrations & collectstatic,
+opens your browser to http://127.0.0.1, and starts the server on 0.0.0.0:80
+so other PCs on the LAN can access it. Set SARVATRA_PORT=8080 before running
+if port 80 is occupied or blocked.)
 
 
 METHOD 2: MANUAL COMMAND LINE
@@ -107,15 +109,15 @@ METHOD 2: MANUAL COMMAND LINE
 
     python manage.py runserver
 
-   (Note: 'manage.py' is configured to automatically bind to 0.0.0.0:8000)
+   (Note: 'manage.py' is configured to automatically bind to 0.0.0.0:80)
 
 3. Accessing the Application:
    - On this machine (Local):
-     http://127.0.0.1:8000  or  http://localhost:8000
+     http://127.0.0.1  or  http://localhost
 
    - Anyone on the Local Network / Wi-Fi / Intranet:
-     http://<YOUR_IP_ADDRESS>:8000
-     (Example: http://192.168.0.116:8000)
+     http://<YOUR_IP_ADDRESS>
+     (Example: http://192.168.0.116)
 
    * To find your IPv4 address in terminal, run:
      ipconfig

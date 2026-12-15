@@ -49,11 +49,15 @@ SECRET_KEY = _get_or_create_secret_key()
 DEBUG = os.environ.get('DJANGO_DEBUG', 'False').lower() in ('true', '1')
 
 ALLOWED_HOSTS = [host.strip() for host in os.environ.get(
-    'DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1,[::1]'
+    'DJANGO_ALLOWED_HOSTS', '*'
 ).split(',') if host.strip()]
 
 # Central intranet / domain support
 CSRF_TRUSTED_ORIGINS = [
+    'http://localhost',
+    'http://127.0.0.1',
+    'http://localhost:80',
+    'http://127.0.0.1:80',
     'http://localhost:8000',
     'http://127.0.0.1:8000',
     'https://localhost',

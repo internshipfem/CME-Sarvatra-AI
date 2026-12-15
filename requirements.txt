@@ -1,8 +1,11 @@
 Django>=3.2.25
 requests>=2.27.0
-PyPDF2>=3.0.0
-python-docx>=0.8.11
-PyMuPDF>=1.23.0
-Pillow>=10.0.0
+PyPDF2[crypto]>=3.0.0
+python-docx>=0.8.11,<=1.1.0; python_version < "3.8"
+python-docx>=0.8.11; python_version >= "3.8"
+PyMuPDF>=1.21.0,<1.23.0; python_version < "3.8"
+PyMuPDF>=1.23.0; python_version >= "3.8"
+Pillow>=9.1.0,<10.0.0; python_version < "3.8"
+Pillow>=10.0.0; python_version >= "3.8"
 msoffcrypto-tool>=5.0.0
 waitress>=2.1.0

@@ -328,3 +328,203 @@ class SidebarAndDocumentDeleteTests(TestCase):
             self.assertEqual(ok_resp.json()['status'], 'ok')
             self.assertFalse(GeneratedDocument.objects.filter(pk=doc.id).exists())
             self.assertFalse(saved_path.exists())
+
+
+class MessageEditBranchingTests(TestCase):
+    def test_edit_message_truncates_subsequent_branch_and_regenerates(self):
+        from .models import Message
+
+        user = User.objects.create_user(username='branch_editor')
+        self.client.force_login(user)
+        conv = Conversation.objects.create(user=user, title='Initial Chat')
+        u1 = Message.objects.create(conversation=conv, role='user', content='First question')
+        a1 = Message.objects.create(conversation=conv, role='assistant', content='First answer')
+        u2 = Message.objects.create(conversation=conv, role='user', content='Follow-up question')
+        a2 = Message.objects.create(conversation=conv, role='assistant', content='Follow-up answer')
+
+        captured = {}
+
+        def fake_stream(model, messages, system_prompt=''):
+            captured['messages'] = list(messages)
+            return iter([{'chunk': 'Branched reply.', 'done': True, 'metrics': {'total_time': 0.2}}])
+
+        with patch('chat.views.ollama_client.stream_chat', side_effect=fake_stream):
+            resp = self.client.post(
+                reverse('edit_message_stream', args=[conv.id, u1.id]),
+                {'prompt': 'Edited first question'},
+                content_type='application/json',
+            )
+            self.assertEqual(resp.status_code, 200)
+            events = [
+                json.loads(line[6:])
+                for line in b''.join(resp.streaming_content).splitlines()
+                if line.startswith(b'data: ')
+            ]
+
+        self.assertEqual(events[0]['user_message_id'], u1.id)
+        self.assertEqual(captured['messages'], [{'role': 'user', 'content': 'Edited first question'}])
+
+        remaining = list(conv.messages.order_by('created_at', 'pk'))
+        self.assertEqual(len(remaining), 2)
+        self.assertEqual(remaining[0].id, u1.id)
+        self.assertEqual(remaining[0].content, 'Edited first question')
+        self.assertEqual(remaining[1].role, 'assistant')
+        self.assertEqual(remaining[1].content, 'Branched reply.')
+        self.assertFalse(Message.objects.filter(pk__in=[a1.id, u2.id, a2.id]).exists())
+
+    def test_edit_message_guards_and_template_rendering(self):
+        from .models import Message
+
+        owner = User.objects.create_user(username='msg_owner')
+        other = User.objects.create_user(username='msg_other')
+        conv = Conversation.objects.create(user=owner, title='Guard Chat')
+        u1 = Message.objects.create(conversation=conv, role='user', content='Hello')
+        a1 = Message.objects.create(conversation=conv, role='assistant', content='Hi there')
+
+        self.client.force_login(other)
+        self.assertEqual(
+            self.client.post(
+                reverse('edit_message_stream', args=[conv.id, u1.id]),
+                {'prompt': 'Hijack'},
+                content_type='application/json',
+            ).status_code,
+            404,
+        )
+
+        self.client.force_login(owner)
+        self.assertEqual(
+            self.client.post(
+                reverse('edit_message_stream', args=[conv.id, a1.id]),
+                {'prompt': 'Edit assistant'},
+                content_type='application/json',
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse('edit_message_stream', args=[conv.id, u1.id]),
+                {'prompt': '   '},
+                content_type='application/json',
+            ).status_code,
+            400,
+        )
+        self.assertTrue(Message.objects.filter(pk=a1.id).exists())
+
+        with patch('chat.views.ollama_client.get_installed_models', return_value=['llama3:latest']), \
+             patch('chat.views.ollama_client.check_health', return_value=True):
+            detail = self.client.get(reverse('chat_detail', args=[conv.id]))
+        self.assertEqual(detail.status_code, 200)
+        html = detail.content.decode('utf-8')
+        self.assertIn(f'data-message-id="{u1.id}"', html)
+        self.assertEqual(html.count('onclick="startEditMessage(this)"'), 1)
+
+
+class LanHostAccessTests(TestCase):
+    def test_lan_ip_host_header_is_accepted(self):
+        resp = self.client.get(reverse('login'), HTTP_HOST='192.168.1.50')
+        self.assertEqual(resp.status_code, 200)
+
+
+class DefaultAdminTests(TestCase):
+    def test_default_admin_login_and_custom_password_preservation(self):
+        from .apps import ensure_default_superuser
+
+        ensure_default_superuser()
+        self.assertTrue(self.client.login(username='admin', password='admin'))
+        self.client.logout()
+
+        admin_user = User.objects.get(username='admin')
+        admin_user.set_unusable_password()
+        admin_user.save(update_fields=['password'])
+        ensure_default_superuser()
+        self.assertTrue(self.client.login(username='admin', password='admin'))
+        self.client.logout()
+
+        admin_user.set_password('CustomStrongPass!99')
+        admin_user.save(update_fields=['password'])
+        ensure_default_superuser()
+        self.assertFalse(self.client.login(username='admin', password='admin'))
+        self.assertTrue(self.client.login(username='admin', password='CustomStrongPass!99'))
+
+
+class AirGappedAssetAndFallbackTests(TestCase):
+    def test_static_assets_serve_with_valid_mime_types_and_no_cdn(self):
+        from django.conf import settings as dj_settings
+
+        for asset_path, expected_mime in [
+            ('/static/vendor/marked.min.js', 'javascript'),
+            ('/static/vendor/highlight.min.js', 'javascript'),
+            ('/static/js/nas-search.js', 'javascript'),
+            ('/static/js/chat.js', 'javascript'),
+            ('/static/vendor/highlight-dark.min.css', 'text/css'),
+            ('/static/css/base.css', 'text/css'),
+        ]:
+            resp = self.client.get(asset_path)
+            self.assertEqual(resp.status_code, 200, f'Failed to serve {asset_path}')
+            self.assertIn(expected_mime, resp['Content-Type'])
+            b''.join(resp.streaming_content)
+
+        for js_name in ('chat.js', 'nas-search.js'):
+            js_source = (Path(dj_settings.BASE_DIR) / 'static' / 'js' / js_name).read_text(encoding='utf-8')
+            self.assertNotIn('?.', js_source)
+            self.assertNotIn('throwIfAborted', js_source)
+
+    def test_assistant_messages_render_fallback_content_without_external_urls(self):
+        from .models import Message
+
+        user = User.objects.create_user(username='offline_viewer')
+        self.client.force_login(user)
+        conv = Conversation.objects.create(user=user, title='Offline Chat')
+        Message.objects.create(conversation=conv, role='user', content='Offline user prompt')
+        Message.objects.create(conversation=conv, role='assistant', content='Offline assistant reply text')
+
+        with patch('chat.views.ollama_client.get_installed_models', return_value=['llama3:latest']), \
+             patch('chat.views.ollama_client.check_health', return_value=True):
+            resp = self.client.get(reverse('chat_detail', args=[conv.id]))
+
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+        self.assertNotRegex(html, r'<(?:script|link)[^>]+https?://')
+        self.assertIn('Offline user prompt', html)
+        self.assertIn('<div class="rendered-markdown"><p style="white-space: pre-wrap;">Offline assistant reply text</p></div>', html)
+        self.assertIn('<textarea class="raw-markdown-data" hidden>Offline assistant reply text</textarea>', html)
+        self.assertIn('no-store', resp['Cache-Control'])
+
+    def test_pending_generation_endpoint_and_resume_view(self):
+        from .models import Message
+        from .views import _ACTIVE_GENERATIONS, _ACTIVE_GENERATIONS_LOCK
+
+        user = User.objects.create_user(username='switch_user')
+        self.client.force_login(user)
+        conv = Conversation.objects.create(user=user, title='Switching Chat')
+        u1 = Message.objects.create(conversation=conv, role='user', content='Tell me about Mahatma Gandhi')
+
+        with _ACTIVE_GENERATIONS_LOCK:
+            _ACTIVE_GENERATIONS[str(conv.id)] = {
+                'token': 'test-token',
+                'user_message_id': u1.id,
+                'chunks': ['Mahatma ', 'Gandhi was '],
+                'done': False,
+            }
+        try:
+            with patch('chat.views.ollama_client.get_installed_models', return_value=['llama3:latest']), \
+                 patch('chat.views.ollama_client.check_health', return_value=True):
+                page = self.client.get(reverse('chat_detail', args=[conv.id]))
+            self.assertEqual(page.status_code, 200)
+            html = page.content.decode('utf-8')
+            self.assertIn('id="pendingAssistantRow"', html)
+            self.assertIn('Mahatma Gandhi was ', html)
+
+            pending_resp = self.client.get(reverse('conversation_pending_api', args=[conv.id]))
+            self.assertEqual(pending_resp.status_code, 200)
+            self.assertEqual(pending_resp.json()['pending'], True)
+            self.assertEqual(pending_resp.json()['content'], 'Mahatma Gandhi was ')
+        finally:
+            with _ACTIVE_GENERATIONS_LOCK:
+                _ACTIVE_GENERATIONS.pop(str(conv.id), None)
+
+        Message.objects.create(conversation=conv, role='assistant', content='Full saved Gandhi biography.')
+        done_resp = self.client.get(reverse('conversation_pending_api', args=[conv.id]))
+        self.assertEqual(done_resp.status_code, 200)
+        self.assertEqual(done_resp.json()['pending'], False)
+        self.assertEqual(done_resp.json()['content'], 'Full saved Gandhi biography.')

@@ -12,13 +12,13 @@ echo [1/4] Checking Python installation...
 python --version >nul 2>&1
 if errorlevel 1 (
     echo [ERROR] Python is not installed or not in PATH!
-    echo Please install Python 3.7.9 (or 3.7+) and check "Add Python to PATH".
+    echo Please install Python 3.7.9 or newer and check "Add Python to PATH".
     echo.
     pause
     exit /b 1
 )
 
-for /f "tokens=*" %%i in ('python --version') do echo [OK] Found: %%i
+for /f "tokens=*" %%i in ('python --version 2^>^&1') do echo [OK] Found: %%i
 echo.
 
 :: 2. Create virtual environment
@@ -53,11 +53,17 @@ if errorlevel 1 (
 echo [OK] Dependencies installed successfully.
 echo.
 
-:: 4. Apply database migrations
-echo [4/4] Setting up database and default superuser...
+:: 4. Apply database migrations & collect static assets
+echo [4/4] Setting up database, default superuser, and static assets...
 venv\Scripts\python manage.py migrate --noinput
 if errorlevel 1 (
     echo [ERROR] Failed to apply database migrations.
+    pause
+    exit /b 1
+)
+venv\Scripts\python manage.py collectstatic --noinput
+if errorlevel 1 (
+    echo [ERROR] Failed to collect static assets.
     pause
     exit /b 1
 )
@@ -71,7 +77,7 @@ echo To create an administrator with your own password:
 echo   venv\Scripts\python manage.py createsuperuser
 echo.
 echo To start the application anytime, simply run:
-echo   run_app.bat
+echo   run_app.bat   (or start_server.bat)
 echo.
 echo =====================================================================
 echo.
