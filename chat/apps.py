@@ -1,36 +1,50 @@
 from django.apps import AppConfig
+from django.db.backends.signals import connection_created
 from django.db.models.signals import post_migrate
 
 
-def ensure_default_superuser():
+def ensure_default_superuser(using='default'):
     """
-    Automatically creates the default superuser (admin / admin)
-    if not already present when the app is launched.
+    Ensure the default superuser (admin / admin) exists and has a usable password
+    when migrations complete, without overwriting custom passwords.
     """
     try:
-        from django.db import connection
-        table_names = connection.introspection.table_names()
-        if 'auth_user' in table_names:
-            from django.contrib.auth.models import User
-            from chat.models import UserProfile
+        from django.db import connections
+        conn = connections[using]
+        table_names = conn.introspection.table_names()
+        if 'auth_user' not in table_names:
+            return
+        from django.contrib.auth.models import User
+        from chat.models import UserProfile
 
-            if not User.objects.filter(username='admin').exists():
-                admin = User.objects.create_superuser('admin', 'admin@localhost', 'admin')
-                admin.first_name = 'Admin'
-                admin.last_name = 'User'
-                admin.save()
-                profile, _ = UserProfile.objects.get_or_create(user=admin)
-                profile.employee_id = 'EMP-001'
-                profile.department = 'IT/Admin'
-                profile.save()
-                print("[Init] Default superuser 'admin' created with password 'admin' (EMP-001).")
+        admin = User.objects.using(using).filter(username='admin').first()
+        if admin is None:
+            admin = User.objects.db_manager(using).create_superuser('admin', 'admin@localhost', 'admin')
+            admin.first_name = 'Admin'
+            admin.last_name = 'User'
+            admin.save(using=using)
+            profile, _ = UserProfile.objects.using(using).get_or_create(user=admin)
+            profile.employee_id = 'EMP-001'
+            profile.department = 'IT/Admin'
+            profile.save(using=using)
+        elif not admin.has_usable_password():
+            admin.set_password('admin')
+            admin.save(using=using, update_fields=['password'])
     except Exception:
-        # Ignore if migrations haven't run yet
         pass
 
 
-def on_post_migrate(sender, **kwargs):
-    ensure_default_superuser()
+def on_post_migrate(sender, using='default', **kwargs):
+    ensure_default_superuser(using=using)
+
+
+def on_connection_created(sender, connection, **kwargs):
+    if connection.vendor == 'sqlite':
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute('PRAGMA journal_mode=WAL;')
+        except Exception:
+            pass
 
 
 class ChatConfig(AppConfig):
@@ -39,4 +53,4 @@ class ChatConfig(AppConfig):
 
     def ready(self):
         post_migrate.connect(on_post_migrate, sender=self)
-        ensure_default_superuser()
+        connection_created.connect(on_connection_created)

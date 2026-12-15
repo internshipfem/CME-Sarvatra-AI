@@ -32,3 +32,11 @@ dist/
 *.swo
 .DS_Store
 Thumbs.db
+
+scratch/
+media/generated_docs/
+media/
+backups/
+*.sqlite3-wal
+*.sqlite3-shm
+.secret_key

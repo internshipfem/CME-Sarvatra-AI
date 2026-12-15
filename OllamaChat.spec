@@ -36,6 +36,10 @@ hiddenimports = [
     'PyPDF2',
     'docx',
     'lxml',
+    'waitress',
+    'PIL',
+    'fitz',
+    'msoffcrypto',
 ]
 
 a = Analysis(

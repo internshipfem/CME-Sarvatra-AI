@@ -8,7 +8,7 @@ echo =====================================================================
 echo.
 
 :: 1. Check Python
-echo [1/3] Checking Python environment...
+echo [1/4] Checking Python environment...
 python --version >nul 2>&1
 if errorlevel 1 (
     echo [ERROR] Python is not installed or not in PATH!
@@ -33,16 +33,24 @@ if errorlevel 1 (
 )
 echo.
 
-:: 3. Build standalone SarvatraAI.exe with PyInstaller
-echo [3/4] Building standalone SarvatraAI.exe with PyInstaller...
-if exist "venv\Scripts\pyinstaller.exe" (
-    venv\Scripts\pyinstaller OllamaChat.spec --clean --noconfirm
-    if exist "dist\SarvatraAI.exe" (
-        copy /y "dist\SarvatraAI.exe" "SarvatraAI.exe" >nul
-        echo [OK] Successfully built: SarvatraAI.exe
+:: 3. Collect static assets & build standalone SarvatraAI.exe with PyInstaller
+echo [3/4] Collecting static assets and building standalone SarvatraAI.exe...
+if exist "venv\Scripts\python.exe" (
+    venv\Scripts\python manage.py collectstatic --noinput >nul 2>&1
+    venv\Scripts\python -m PyInstaller --version >nul 2>&1
+    if errorlevel 1 (
+        echo [WARNING] PyInstaller not found in venv. Skipping .exe build. Run build_exe.bat to install PyInstaller.
+    ) else (
+        venv\Scripts\python -m PyInstaller OllamaChat.spec --clean --noconfirm
+        if errorlevel 1 (
+            echo [ERROR] PyInstaller build failed.
+        ) else if exist "dist\SarvatraAI.exe" (
+            copy /y "dist\SarvatraAI.exe" "SarvatraAI.exe" >nul
+            echo [OK] Successfully built: SarvatraAI.exe
+        )
     )
 ) else (
-    echo [WARNING] PyInstaller not found in venv. Skipping .exe build. Run build_exe.bat to install PyInstaller.
+    echo [WARNING] Virtual environment not found. Skipping .exe build. Run build_exe.bat after install.bat.
 )
 echo.
 
@@ -69,7 +77,7 @@ echo The following release artifacts have been generated:
 echo   1. Standalone Executable:
 echo      --^> SarvatraAI.exe (Portable - No Python required on target PC)
 echo.
-echo   2. Source & Offline Wheels Bundle:
+echo   2. Source ^& Offline Wheels Bundle:
 echo      --^> Ollama_Chat_AirGapped_Bundle.zip
 echo.
 echo Deployment options for your Air-Gapped machine:

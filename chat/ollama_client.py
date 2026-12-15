@@ -10,7 +10,12 @@ logger = logging.getLogger(__name__)
 
 class OllamaClient:
     def __init__(self, base_url=None):
-        self.base_url = (base_url or getattr(settings, 'OLLAMA_BASE_URL', 'http://127.0.0.1:11434')).rstrip('/')
+        if base_url:
+            self.base_url = base_url.rstrip('/')
+        elif settings.configured:
+            self.base_url = getattr(settings, 'OLLAMA_BASE_URL', 'http://127.0.0.1:11434').rstrip('/')
+        else:
+            self.base_url = 'http://127.0.0.1:11434'
 
     def get_installed_models_cli(self):
         """Fetch models using the `ollama list` CLI command."""
@@ -97,6 +102,9 @@ class OllamaClient:
                 'temperature': temperature
             }
         }
+        context_tokens = getattr(settings, 'OLLAMA_CONTEXT_TOKENS', 0)
+        if context_tokens > 0:
+            payload['options']['num_ctx'] = context_tokens
 
         start_time = time.time()
         try:
@@ -151,7 +159,7 @@ class OllamaClient:
         except requests.exceptions.RequestException as e:
             total_wall_time = time.time() - start_time
             yield {
-                'chunk': f"\n\n[Error communicating with Ollama: {str(e)}]",
+                'chunk': f"\n\n[Error communicating with AI engine: {str(e)}]",
                 'done': True,
                 'metrics': {
                     'total_time': round(total_wall_time, 2),
