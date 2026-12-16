@@ -112,8 +112,46 @@ def clean_subject(raw_subject):
     return s or 'Official Matter'
 
 
-def generate_reference_number(doc_type, department=''):
-    """Auto-generate reference number without stray slashes."""
+def increment_reference_number(ref_str):
+    """Increment the last integer segment in a reference number while preserving zero-padding."""
+    raw = str(ref_str or '').strip()
+    if not raw:
+        return ''
+    matches = list(re.finditer(r'\d+', raw))
+    if not matches:
+        return raw
+    # Prefer the numeric segment inside /.../ or at the end (e.g. 007/SCRI/RR/136/EM -> 136)
+    target = matches[-1]
+    if len(matches) > 1 and target.end() == len(raw):
+        pass
+    elif len(matches) >= 2:
+        # Pick the last segment of >=2 digits if available (skips leading 007 when trailing is /EM)
+        multi_digit = [m for m in matches if len(m.group(0)) >= 2]
+        if multi_digit:
+            target = multi_digit[-1]
+    num_str = target.group(0)
+    next_val = str(int(num_str) + 1).zfill(len(num_str))
+    return raw[:target.start()] + next_val + raw[target.end():]
+
+
+def generate_reference_number(doc_type, department='', user=None):
+    """Auto-generate reference number, incrementing the user's previous ref for this doc_type if present."""
+    if user is not None:
+        prev_doc = (
+            GeneratedDocument.objects
+            .filter(user=user, document_type=doc_type)
+            .order_by('-created_at')
+            .first()
+        )
+        if prev_doc and prev_doc.fields_json:
+            try:
+                prev_fields = json.loads(prev_doc.fields_json)
+            except Exception:
+                prev_fields = {}
+            prev_ref = str(prev_fields.get('reference_number') or '').strip()
+            if prev_ref:
+                return increment_reference_number(prev_ref)
+
     clean_dept = re.sub(r'[^A-Za-z0-9]', '', department)[:4].upper() or 'GEN'
     year = datetime.now().year
     count = GeneratedDocument.objects.filter(
@@ -134,7 +172,7 @@ def start_document_session(user, doc_type, initial_message=''):
     Returns a session dict with auto-filled fields and what's still needed.
     """
     sender_info = auto_fill_sender(user)
-    ref_number = generate_reference_number(doc_type, sender_info.get('from_department', ''))
+    ref_number = generate_reference_number(doc_type, sender_info.get('from_department', ''), user=user)
     date_str = format_date_military()
 
     collected = {
@@ -149,8 +187,22 @@ def start_document_session(user, doc_type, initial_message=''):
     if sender_info.get('default_tele'):
         collected['tele'] = sender_info['default_tele']
 
+    last_weekly_to_date = ''
     if doc_type == 'weekly_report':
         from ..document_engine.presets import compute_reporting_period_dates, LETTERHEAD_PRESETS
+        prev_weekly = (
+            GeneratedDocument.objects
+            .filter(user=user, document_type='weekly_report')
+            .order_by('-created_at')
+            .first()
+        )
+        if prev_weekly and prev_weekly.fields_json:
+            try:
+                prev_w_fields = json.loads(prev_weekly.fields_json)
+                last_weekly_to_date = str(prev_w_fields.get('to_date') or '').strip()
+            except Exception:
+                last_weekly_to_date = ''
+
         from_dt, to_dt = compute_reporting_period_dates(ref_date=date_str)
         collected['reporting_period'] = 'Current Week (Last 7 Days)'
         collected['from_date'] = from_dt
@@ -182,6 +234,7 @@ def start_document_session(user, doc_type, initial_message=''):
             'from_name': sender_info['from_name'],
             'date': date_str,
             'reference_number': ref_number,
+            'last_weekly_to_date': last_weekly_to_date,
         },
         'ready': len(missing) == 0,
     }

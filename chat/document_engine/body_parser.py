@@ -45,22 +45,79 @@ def _split_leadin(text):
     return '', stripped
 
 
+_TABLE_SEP_RE = re.compile(r'^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$')
+
+
+def _is_pipe_table_line(line):
+    return '|' in line and line.count('|') >= 2 and not line.startswith(('http://', 'https://'))
+
+
+def _split_table_row(line):
+    raw = line.strip()
+    if raw.startswith('|'):
+        raw = raw[1:]
+    if raw.endswith('|'):
+        raw = raw[:-1]
+    return [cell.strip() for cell in raw.split('|')]
+
+
 def parse_weekly_paragraphs(body_content):
     """
-    Parse raw body text into structured paragraph dicts:
+    Parse raw body text into structured paragraph dicts (and pipe-delimited tables):
       {
         'num': str,       # e.g. '1.', '3.1', '(a)', or ''
         'depth': int,     # 0 (top-level), 1 (3.1 / bullet), 2 (3.1.1)
         'leadin': str,    # optional short bold lead-in heading
         'rest': str,      # remaining regular body text
         'is_bullet': bool,
+        'is_table': bool, # optional pipe table block
+        'rows': list,     # list of row cell lists when is_table=True
+        'has_header': bool,
       }
     """
     items = []
-    for raw_line in (body_content or '').splitlines():
-        line = raw_line.strip()
+    raw_lines = (body_content or '').splitlines()
+    idx = 0
+    while idx < len(raw_lines):
+        line = raw_lines[idx].strip()
         if not line:
+            idx += 1
             continue
+
+        # Detect consecutive pipe-table lines (at least 2 rows)
+        if _is_pipe_table_line(line):
+            table_lines = []
+            j = idx
+            while j < len(raw_lines):
+                cand = raw_lines[j].strip()
+                if not cand or not (_is_pipe_table_line(cand) or _TABLE_SEP_RE.match(cand)):
+                    break
+                table_lines.append(cand)
+                j += 1
+            if len(table_lines) >= 2:
+                rows = []
+                has_header = False
+                for tline in table_lines:
+                    if _TABLE_SEP_RE.match(tline):
+                        if rows:
+                            has_header = True
+                        continue
+                    rows.append(_split_table_row(tline))
+                if rows:
+                    col_count = max(len(r) for r in rows)
+                    norm_rows = [r + [''] * (col_count - len(r)) for r in rows]
+                    items.append({
+                        'num': '',
+                        'depth': 0,
+                        'leadin': '',
+                        'rest': '',
+                        'is_bullet': False,
+                        'is_table': True,
+                        'rows': norm_rows,
+                        'has_header': has_header or len(norm_rows) > 1,
+                    })
+                    idx = j
+                    continue
 
         num = ''
         depth = 0
@@ -104,5 +161,7 @@ def parse_weekly_paragraphs(body_content):
             'leadin': leadin,
             'rest': rest,
             'is_bullet': is_bullet,
+            'is_table': False,
         })
+        idx += 1
     return items

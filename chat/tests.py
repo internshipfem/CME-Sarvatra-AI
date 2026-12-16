@@ -1175,3 +1175,299 @@ class StandalonePromptAndStudioUiTests(TestCase):
             )
             self.assertNotIn('SUBJECT_LINE:', doc_on['generated_content'])
             self.assertTrue(doc_on['generated_content'].startswith('1.'))
+
+
+class ProductivityCarryForwardAndViewerTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='prod_tester', first_name='Eashwar', last_name='Venkatesh')
+        self.other_user = User.objects.create_user(username='other_prod_tester')
+        self.client.force_login(self.user)
+
+    def test_reference_auto_increment_and_since_last_report_dates(self):
+        from .agents.orchestrator import increment_reference_number, start_document_session
+        from .document_engine.presets import compute_reporting_period_dates
+        from .models import GeneratedDocument
+
+        self.assertEqual(increment_reference_number('007/SCRI/RR/136/EM'), '007/SCRI/RR/137/EM')
+        self.assertEqual(increment_reference_number('CME/CEW/2026/0004'), 'CME/CEW/2026/0005')
+
+        GeneratedDocument.objects.create(
+            user=self.user,
+            document_type='weekly_report',
+            title='WEEKLY UPDATE SCRI: FROM 03 DEC TO 10 DEC 26',
+            fields_json=json.dumps({
+                'reference_number': '007/SCRI/RR/136/EM',
+                'from_date': '03 Dec 2026',
+                'to_date': '10 Dec 2026',
+                'unit_code': 'SCRI',
+            }),
+            generated_content='1. Weekly update of SCRI given in succeeding paras.\n2. IR&D Projects.',
+        )
+
+        session = start_document_session(self.user, 'weekly_report', '')
+        self.assertEqual(session['auto_filled']['reference_number'], '007/SCRI/RR/137/EM')
+        self.assertEqual(session['auto_filled']['last_weekly_to_date'], '10 Dec 2026')
+
+        f_dt, t_dt = compute_reporting_period_dates('Since Last Report', ref_date='16 Dec 2026', last_to_date='10 Dec 2026')
+        self.assertEqual((f_dt, t_dt), ('10 Dec 2026', '16 Dec 2026'))
+
+    def test_previous_weeks_list_and_standalone_view_tab(self):
+        from .models import GeneratedDocument
+
+        doc1 = GeneratedDocument.objects.create(
+            user=self.user,
+            document_type='weekly_report',
+            title='WEEKLY UPDATE SCRI: FROM 26 NOV TO 03 DEC 26',
+            fields_json=json.dumps({'reference_number': '007/SCRI/RR/135/EM', 'from_date': '26 Nov 2026', 'to_date': '03 Dec 2026'}),
+            generated_content='1. Weekly update of SCRI given in succeeding paras.\n2. RATS trials.',
+        )
+        doc2 = GeneratedDocument.objects.create(
+            user=self.user,
+            document_type='weekly_report',
+            title='WEEKLY UPDATE SCRI: FROM 03 DEC TO 10 DEC 26',
+            fields_json=json.dumps({'reference_number': '007/SCRI/RR/136/EM', 'from_date': '03 Dec 2026', 'to_date': '10 Dec 2026'}),
+            generated_content='1. Weekly update of SCRI given in succeeding paras.\n2. CMR tank passes.',
+        )
+        locked_doc = GeneratedDocument.objects.create(
+            user=self.user,
+            document_type='weekly_report',
+            title='Locked Secret Update',
+            fields_json=json.dumps({'reference_number': '007/SCRI/RR/137/EM'}),
+            generated_content='Secret body should stay hidden',
+        )
+        locked_doc.set_lock_pin('4321', hint='Test PIN')
+
+        list_resp = self.client.get('/api/documents/?doc_type=weekly_report&include_content=1')
+        self.assertEqual(list_resp.status_code, 200)
+        docs = list_resp.json()['documents']
+        self.assertEqual(len(docs), 3)
+        unlocked_map = {d['id']: d for d in docs}
+        self.assertIn('CMR tank passes.', unlocked_map[str(doc2.id)]['generated_content'])
+        self.assertIn('RATS trials.', unlocked_map[str(doc1.id)]['generated_content'])
+        self.assertNotIn('generated_content', unlocked_map[str(locked_doc.id)])
+
+        # Open unlocked doc in separate tab
+        view_resp = self.client.get(reverse('view_document_page', args=[doc2.id]))
+        self.assertEqual(view_resp.status_code, 200)
+        view_html = view_resp.content.decode('utf-8')
+        self.assertIn('CMR tank passes.', view_html)
+        self.assertIn(f'/?clone={doc2.id}', view_html)
+
+        # Locked doc prompts for PIN and hides content until unlocked
+        locked_resp = self.client.get(reverse('view_document_page', args=[locked_doc.id]))
+        self.assertEqual(locked_resp.status_code, 200)
+        self.assertNotIn('Secret body should stay hidden', locked_resp.content.decode('utf-8'))
+        unlock_resp = self.client.post(reverse('view_document_page', args=[locked_doc.id]), {'pin': '4321'})
+        self.assertEqual(unlock_resp.status_code, 200)
+        self.assertIn('Secret body should stay hidden', unlock_resp.content.decode('utf-8'))
+
+        # Non-owner gets 404
+        self.client.force_login(self.other_user)
+        self.assertEqual(self.client.get(reverse('view_document_page', args=[doc1.id])).status_code, 404)
+
+    def test_grouped_suggestions_and_studio_ui_controls_rendered(self):
+        sugg_resp = self.client.get(reverse('list_field_suggestions_api'))
+        self.assertEqual(sugg_resp.status_code, 200)
+        payload = sugg_resp.json()
+        self.assertIn('groups', payload)
+        group_keys = [g['key'] for g in payload['groups']]
+        self.assertEqual(group_keys, ['routing', 'content', 'officer', 'meetings_leave'])
+
+        home_html = self.client.get('/').content.decode('utf-8')
+        self.assertIn('id="studioCarryBox"', home_html)
+        self.assertIn('id="carryPrevDocSelect"', home_html)
+        self.assertIn('id="btnStudioOpenTab"', home_html)
+        self.assertIn('id="suggCategoryRail"', home_html)
+        self.assertIn('id="suggScopePills"', home_html)
+
+    def test_all_html_handlers_and_weekly_date_helpers_defined_in_js(self):
+        import re
+        from django.conf import settings as dj_settings
+
+        base_dir = Path(dj_settings.BASE_DIR)
+        js_src = (base_dir / 'static' / 'js' / 'chat.js').read_text(encoding='utf-8')
+        nas_src = (base_dir / 'static' / 'js' / 'nas-search.js').read_text(encoding='utf-8')
+        html_src = (base_dir / 'templates' / 'chat' / 'index.html').read_text(encoding='utf-8')
+
+        self.assertIn('function parseWeeklyDateInput(', js_src)
+        self.assertIn('function toggleStudioCarryAccordion(', js_src)
+
+        all_js = js_src + '\n' + nas_src
+        defined = set(re.findall(r'(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(', all_js))
+        defined.update(re.findall(r'window\.([A-Za-z_$][\w$]*)\s*=', all_js))
+
+        builtins = {'event', 'if', 'return', 'window', 'this', 'true', 'false'}
+        for expr in re.findall(r'on(?:click|change|input|submit|keydown)\s*=\s*"([^"]+)"', html_src):
+            for fn in re.findall(r'(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(', expr):
+                if fn in builtins or fn.startswith(('stop', 'prevent')):
+                    continue
+                self.assertIn(fn, defined, f'Missing JS function `{fn}` referenced in HTML handler: {expr}')
+
+
+class ProductivityUiAndPortableBuildTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='buildtester', password='secret')
+        self.client.force_login(self.user)
+
+    def test_noisy_auto_learn_filtered_and_bulk_clear_preserves_defaults(self):
+        from .models import FieldSuggestion
+        from .field_suggestions import (
+            clear_non_default_suggestions,
+            is_noisy_auto_learn_value,
+            record_field_suggestions_usage,
+            upsert_suggestion,
+        )
+
+        self.assertTrue(is_noisy_auto_learn_value('subject', 'sned ot hod for pc'))
+        self.assertTrue(is_noisy_auto_learn_value('subject', 'please draft a memo for pc'))
+        self.assertTrue(is_noisy_auto_learn_value('subject', 'hod requesting lab with 10+ pc with good gpu'))
+        self.assertTrue(is_noisy_auto_learn_value('subject', 'X' * 120))
+        self.assertFalse(is_noisy_auto_learn_value('subject', 'Procurement of Rugged Workstations'))
+        self.assertFalse(is_noisy_auto_learn_value('to', 'HQ ARTRAC Shimla'))
+
+        record_field_suggestions_usage(self.user, 'formal_letter', {
+            'subject': 'please draft a memo for pc lab asap',
+            'to': 'HQ ARTRAC Shimla',
+            'from_name': '[Issuing Officer]',
+        })
+        self.assertFalse(
+            FieldSuggestion.objects.filter(user=self.user, category='subject', value__icontains='please draft').exists()
+        )
+        self.assertFalse(
+            FieldSuggestion.objects.filter(user=self.user, category='from_name', value='[Issuing Officer]').exists()
+        )
+        self.assertTrue(
+            FieldSuggestion.objects.filter(user=self.user, category='recipient', value='HQ ARTRAC Shimla').exists()
+        )
+
+        # Add a global default and a personal snippet, then bulk-clear personal entries
+        upsert_suggestion(self.user, 'recipient', 'Shared HQ Default', is_global=True, is_default=True)
+        upsert_suggestion(self.user, 'section_snippet', '4. Cyber Audit. Audited all standalone terminals.')
+
+        deleted_to = clear_non_default_suggestions(self.user, category='recipient')
+        self.assertGreaterEqual(deleted_to, 1)
+        self.assertTrue(FieldSuggestion.objects.filter(user__isnull=True, is_default=True, category='recipient', value='Shared HQ Default').exists())
+        self.assertFalse(FieldSuggestion.objects.filter(user=self.user, is_default=False, is_pinned=False, category='recipient').exists())
+
+        clear_resp = self.client.post(
+            reverse('clear_field_suggestions_api'),
+            data=json.dumps({'category': 'section_snippet'}),
+            content_type='application/json',
+        )
+        self.assertEqual(clear_resp.status_code, 200)
+        self.assertEqual(clear_resp.json().get('deleted'), 1)
+
+    def test_section_snippet_category_add_and_list(self):
+        add_resp = self.client.post(
+            reverse('add_field_suggestion_api'),
+            data=json.dumps({
+                'category': 'section_snippet',
+                'value': '3. Lab Trials. Evaluated field sensors on 12 Dec 2026.',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(add_resp.status_code, 200)
+        list_resp = self.client.get(reverse('list_field_suggestions_api'))
+        payload = list_resp.json()
+        cat_keys = [c['key'] for c in payload.get('categories', [])]
+        self.assertIn('section_snippet', cat_keys)
+        snippets = payload.get('suggestions', {}).get('section_snippet', [])
+        self.assertTrue(any('Lab Trials.' in s['value'] for s in snippets))
+
+    def test_pipe_table_rendering_across_parser_docx_pdf_and_doc_view(self):
+        from docx import Document as DocxDocument
+        from .document_engine.body_parser import parse_weekly_paragraphs
+        from .document_engine.docx_builder import build_document
+        from .document_engine.pdf_builder import _build_pdf_pure_python, build_pdf_document
+        from .models import GeneratedDocument
+
+        body_with_table = (
+            "1. Summary of ongoing equipment procurement at CME.\n"
+            "| Ser | Item | Qty | Status |\n"
+            "| --- | --- | --- | --- |\n"
+            "| 1 | Rugged Workstation | 12 | Delivered |\n"
+            "| 2 | Network Switch | 4 | Pending |\n"
+            "2. Reference is invited for information."
+        )
+        parsed = parse_weekly_paragraphs(body_with_table)
+        table_blocks = [b for b in parsed if b.get('is_table')]
+        self.assertEqual(len(table_blocks), 1)
+        self.assertTrue(table_blocks[0]['has_header'])
+        self.assertEqual(len(table_blocks[0]['rows']), 3)
+        self.assertEqual(table_blocks[0]['rows'][1][1], 'Rugged Workstation')
+
+        fields = {
+            'to': 'HQ FE&M',
+            'subject': 'WEEKLY UPDATE HQ CME: FROM 08 DEC TO 15 DEC 26',
+            'key_points': body_with_table,
+            'classification': 'NONE',
+            'reference_number': 'CME/01',
+            'date': '15 Dec 2026',
+            'station': 'CME Pune',
+        }
+        docx_bytes = build_document('weekly_report', fields, body_with_table)
+        loaded_docx = DocxDocument(io.BytesIO(docx_bytes))
+        self.assertTrue(any('Rugged Workstation' in cell.text for t in loaded_docx.tables for r in t.rows for cell in r.cells))
+
+        pdf_bytes = build_pdf_document('weekly_report', fields, body_with_table)
+        self.assertTrue(pdf_bytes.startswith(b'%PDF-'))
+
+        fallback_pdf = _build_pdf_pure_python('weekly_report', fields, body_with_table)
+        self.assertTrue(fallback_pdf.startswith(b'%PDF-'))
+
+        doc_obj = GeneratedDocument.objects.create(
+            user=self.user,
+            document_type='weekly_report',
+            title='Weekly Table Report',
+            fields_json=json.dumps({'to': 'HQ FE&M', 'subject': 'Table Report'}),
+            generated_content=body_with_table,
+        )
+        view_resp = self.client.get(reverse('view_document_page', args=[doc_obj.id]))
+        self.assertEqual(view_resp.status_code, 200)
+        view_html = view_resp.content.decode('utf-8')
+        self.assertIn('<table class="dv-table">', view_html)
+        self.assertIn('Rugged Workstation', view_html)
+
+    def test_ui_enhancements_no_native_popups_and_portable_build_integrity(self):
+        import re
+        from unittest.mock import patch
+        from django.conf import settings as dj_settings
+        import run_desktop
+
+        home_html = self.client.get('/').content.decode('utf-8')
+        self.assertIn("startDocumentCreation('leave_application')", home_html)
+        self.assertIn('id="studioDocTypeSelect"', home_html)
+        self.assertNotIn('doc-type-selector-pills', home_html)
+        self.assertIn('id="sidebarDocSearch"', home_html)
+        self.assertIn('id="sidebarDocTypePills"', home_html)
+        self.assertIn('id="btnClearLearnedSuggestions"', home_html)
+        self.assertIn('id="sarvatraConfirmModal"', home_html)
+
+        base_dir = Path(dj_settings.BASE_DIR)
+        for rel_js in ('static/js/chat.js', 'static/js/nas-search.js'):
+            js_src = (base_dir / rel_js).read_text(encoding='utf-8')
+            self.assertNotIn('?.', js_src, f'Optional chaining not allowed in {rel_js}')
+            self.assertNotIn('throwIfAborted', js_src, f'throwIfAborted not allowed in {rel_js}')
+            self.assertIsNone(re.search(r'(?<![.\w$])alert\s*\(', js_src), f'Native alert() left in {rel_js}')
+            self.assertIsNone(re.search(r'(?<![.\w$])confirm\s*\(', js_src), f'Native confirm() left in {rel_js}')
+
+        spec_src = (base_dir / 'OllamaChat.spec').read_text(encoding='utf-8')
+        for mod in ('chat.field_suggestions', 'chat.hosted_search', 'chat.agents.orchestrator', 'chat.document_engine.body_parser'):
+            self.assertIn(mod, spec_src)
+        self.assertIn("os.path.join(BASE_DIR, 'chat', 'migrations')", spec_src)
+
+        for bat_name in ('start_server.bat', 'run_app.bat'):
+            bat_src = (base_dir / bat_name).read_text(encoding='utf-8')
+            self.assertIn('venv\\Scripts\\python.exe', bat_src)
+            self.assertIn('run_desktop.py', bat_src)
+
+        with patch('run_desktop.is_sarvatra_running', return_value=True):
+            port, running = run_desktop.resolve_bind_port('0.0.0.0', 80)
+            self.assertEqual(port, 80)
+            self.assertTrue(running)
+
+        with patch('run_desktop.is_sarvatra_running', return_value=False), \
+             patch('run_desktop._can_bind_port', side_effect=lambda h, p: p == 8000):
+            port, running = run_desktop.resolve_bind_port('0.0.0.0', 80)
+            self.assertEqual(port, 8000)
+            self.assertFalse(running)

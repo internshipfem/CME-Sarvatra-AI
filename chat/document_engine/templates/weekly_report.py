@@ -94,6 +94,28 @@ def build_weekly_report(fields, body_content):
         )
 
     for item in parsed_items:
+        if item.get('is_table') and item.get('rows'):
+            rows_data = item['rows']
+            table = doc.add_table(rows=len(rows_data), cols=len(rows_data[0]))
+            table.style = 'Table Grid'
+            for r_idx, row_vals in enumerate(rows_data):
+                is_hdr = bool(item.get('has_header') and r_idx == 0)
+                for c_idx, cell_val in enumerate(row_vals):
+                    cell = table.cell(r_idx, c_idx)
+                    cell.text = ''
+                    cp = cell.paragraphs[0]
+                    cp.paragraph_format.space_before = Pt(2)
+                    cp.paragraph_format.space_after = Pt(2)
+                    run = cp.add_run(str(cell_val or ''))
+                    run.font.name = FONT_NAME if is_hdr else FONT_NAME_BODY
+                    run.font.size = Pt(9.5)
+                    run.font.bold = is_hdr
+                    run.font.color.rgb = COLOR_BLACK
+            spacer = doc.add_paragraph()
+            spacer.paragraph_format.space_before = Pt(0)
+            spacer.paragraph_format.space_after = Pt(4)
+            continue
+
         p = doc.add_paragraph()
         p.alignment = ALIGN_JUSTIFY
         p.paragraph_format.space_before = Pt(0)

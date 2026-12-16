@@ -17,6 +17,8 @@ EXCLUDE_DIRS = {
     'backups',
     'build',
     'dist',
+    'htmlcov',
+    '.pytest_cache',
 }
 
 EXCLUDE_FILES = {
@@ -79,8 +81,10 @@ def build_bundle():
                 file_count += 1
 
     size_mb = os.path.getsize(zip_path) / (1024 * 1024)
+    wheel_dir = os.path.join(base_dir, 'wheels')
+    wheel_count = len([f for f in os.listdir(wheel_dir) if f.endswith('.whl')]) if os.path.isdir(wheel_dir) else 0
     print(f"[OK] Successfully created {OUTPUT_ZIP}")
-    print(f"[*] Total files bundled: {file_count}")
+    print(f"[*] Total files bundled: {file_count} (offline wheels: {wheel_count})")
     print(f"[*] Bundle archive size: {size_mb:.2f} MB")
 
 

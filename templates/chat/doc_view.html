@@ -1,0 +1,188 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}{{ doc.title }} — Sarvatra AI{% endblock %}
+
+{% block extra_css %}
+<style>
+  body { background: #0b1120; color: #e2e8f0; margin: 0; font-family: 'Inter', 'Segoe UI', Arial, sans-serif; }
+  .docview-topbar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 20px; background: rgba(15, 23, 42, 0.96); border-bottom: 1px solid #1e293b;
+    backdrop-filter: blur(8px);
+  }
+  .docview-title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .docview-badge {
+    font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+    padding: 3px 8px; border-radius: 999px; background: rgba(56, 189, 248, 0.14); color: #38bdf8;
+    border: 1px solid rgba(56, 189, 248, 0.3); white-space: nowrap;
+  }
+  .docview-title { font-size: 0.95rem; font-weight: 600; color: #f8fafc; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .docview-meta { font-size: 0.76rem; color: #94a3b8; }
+  .docview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .docview-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px;
+    font-size: 0.8rem; font-weight: 600; text-decoration: none; cursor: pointer;
+    border: 1px solid #334155; background: #1e293b; color: #f1f5f9;
+  }
+  .docview-btn:hover { background: #334155; }
+  .docview-btn-primary { background: #0284c7; border-color: #0284c7; color: #ffffff; }
+  .docview-btn-primary:hover { background: #0369a1; }
+  .docview-stage { padding: 24px 16px 48px; display: flex; justify-content: center; }
+  .docview-paper {
+    width: 100%; max-width: 820px; background: #ffffff; color: #0f172a;
+    padding: 46px 56px; border-radius: 4px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    font-family: 'Times New Roman', Times, serif; font-size: 11.5pt; line-height: 1.5;
+  }
+  .dv-class { text-align: center; font-family: Arial, sans-serif; font-size: 9pt; font-weight: 700; letter-spacing: 1px; color: #b91c1c; margin-bottom: 10px; }
+  .dv-header { text-align: center; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 14px; }
+  .dv-header h1 { font-family: Arial, sans-serif; font-size: 14pt; font-weight: 700; margin: 0; color: #0f172a; }
+  .dv-header p { font-family: Arial, sans-serif; font-size: 9pt; font-style: italic; color: #475569; margin: 2px 0 0; }
+  .dv-meta-grid { display: flex; justify-content: space-between; gap: 20px; font-size: 10.5pt; margin-bottom: 16px; }
+  .dv-meta-right { text-align: right; }
+  .dv-to { font-weight: 700; margin-bottom: 12px; white-space: pre-line; }
+  .dv-heading { text-align: center; font-weight: 700; text-decoration: underline; margin: 12px 0 16px; font-size: 11.5pt; }
+  .dv-para { margin: 0 0 10px; text-align: justify; }
+  .dv-para--d1 { margin-left: 34px; }
+  .dv-para--d2 { margin-left: 60px; }
+  .dv-table { width: 100%; border-collapse: collapse; margin: 10px 0 14px; font-size: 10pt; }
+  .dv-table th, .dv-table td { border: 1px solid #475569; padding: 5px 8px; text-align: left; }
+  .dv-table th { background: #f1f5f9; font-weight: 700; }
+  .dv-sign { margin-top: 28px; text-align: right; line-height: 1.4; }
+  .dv-lock-card {
+    max-width: 420px; width: 100%; background: #0f172a; border: 1px solid #334155;
+    border-radius: 10px; padding: 24px; color: #f1f5f9;
+  }
+  .dv-lock-card h2 { margin: 0 0 6px; font-size: 1.05rem; }
+  .dv-lock-card input {
+    width: 100%; padding: 9px 12px; border-radius: 6px; border: 1px solid #334155;
+    background: #020617; color: #f8fafc; margin: 12px 0; box-sizing: border-box;
+  }
+  @media print {
+    .docview-topbar { display: none !important; }
+    body { background: #ffffff; }
+    .docview-stage { padding: 0; }
+    .docview-paper { box-shadow: none; padding: 0; max-width: 100%; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="docview-topbar">
+  <div class="docview-title-group">
+    <span class="docview-badge">{{ doc_type_label }}</span>
+    <div>
+      <h1 class="docview-title">{{ doc.title }}</h1>
+      <div class="docview-meta">Created {{ doc.created_at|date:"d M Y H:i" }} • v{{ doc.version }} • Ref: {{ ref_no }}</div>
+    </div>
+  </div>
+  {% if is_unlocked %}
+  <div class="docview-actions">
+    <button type="button" class="docview-btn" id="btnCopyDocView" onclick="copyDocViewBody()">Copy Text</button>
+    <a class="docview-btn" href="/api/documents/{{ doc.id }}/pdf/?preview=1" target="_blank" rel="noopener">Open PDF</a>
+    <a class="docview-btn" href="/api/documents/{{ doc.id }}/download/">Download DOCX</a>
+    <button type="button" class="docview-btn" onclick="window.print()">Print</button>
+    <a class="docview-btn docview-btn-primary" href="/?clone={{ doc.id }}">Clone into New Draft</a>
+  </div>
+  {% endif %}
+</div>
+
+<div class="docview-stage">
+  {% if not is_unlocked %}
+    <form method="post" class="dv-lock-card">
+      {% csrf_token %}
+      <h2>Locked Document</h2>
+      <p style="font-size: 0.85rem; color: #94a3b8; margin: 0;">Enter the document passcode to view and compare <strong>{{ doc.title }}</strong>.</p>
+      {% if doc.lock_hint %}
+        <p style="font-size: 0.8rem; color: #38bdf8; margin: 8px 0 0;">Hint: {{ doc.lock_hint }}</p>
+      {% endif %}
+      {% if pin_error %}
+        <p style="font-size: 0.82rem; color: #f87171; margin: 8px 0 0;">{{ pin_error }}</p>
+      {% endif %}
+      <input type="password" name="pin" placeholder="Enter passcode..." autofocus required />
+      <button type="submit" class="docview-btn docview-btn-primary" style="width: 100%; justify-content: center;">Unlock Document</button>
+    </form>
+  {% else %}
+    <div class="docview-paper" id="docViewPaper">
+      {% if classification and classification != 'NONE' %}
+        <div class="dv-class">{{ classification|upper }}</div>
+      {% endif %}
+      <div class="dv-header">
+        <h1>{{ org_name }}</h1>
+        <p>{{ sub_header }}</p>
+      </div>
+      <div class="dv-meta-grid">
+        <div>
+          {% if doc.document_type == 'weekly_report' and tele %}<div>Tele: {{ tele }}</div>{% endif %}
+          <div><strong>Ref: {{ ref_no }}</strong></div>
+        </div>
+        <div class="dv-meta-right">
+          <div>{{ from_dept }}</div>
+          <div>{{ station }}</div>
+          <div><strong>{% if doc.document_type == 'weekly_report' %}dt {% endif %}{{ date_str }}</strong></div>
+        </div>
+      </div>
+
+      {% if to_name %}
+        <div class="dv-to">{% if doc.document_type != 'weekly_report' %}To:<br/>{% endif %}{{ to_name }}</div>
+      {% endif %}
+
+      <div class="dv-heading">{{ heading }}</div>
+
+      <div id="docViewBody">
+        {% for item in parsed_paragraphs %}
+          {% if item.is_table %}
+            <table class="dv-table">
+              {% for row in item.rows %}
+                <tr>
+                  {% if item.has_header and forloop.first %}
+                    {% for cell in row %}<th>{{ cell }}</th>{% endfor %}
+                  {% else %}
+                    {% for cell in row %}<td>{{ cell }}</td>{% endfor %}
+                  {% endif %}
+                </tr>
+              {% endfor %}
+            </table>
+          {% else %}
+            <p class="dv-para {% if item.depth == 1 %}dv-para--d1{% elif item.depth >= 2 %}dv-para--d2{% endif %}">
+              {% if item.num %}{% if item.leadin and not item.rest %}<strong>{{ item.num }}</strong>{% else %}{{ item.num }}{% endif %}&nbsp;&nbsp;&nbsp;{% elif item.is_bullet %}&bull;&nbsp;{% endif %}{% if item.leadin %}<strong>{{ item.leadin }}</strong>{% if item.rest %} {% endif %}{% endif %}{{ item.rest }}
+            </p>
+          {% endif %}
+        {% endfor %}
+      </div>
+
+      <div class="dv-sign">
+        <div><strong>({{ fields.from_name|default:'Issuing Officer' }})</strong></div>
+        {% if fields.from_rank or fields.from_appointment %}
+          <div>{{ fields.from_rank }}{% if fields.from_rank and fields.from_appointment %}, {% endif %}{{ fields.from_appointment }}</div>
+        {% endif %}
+        {% if fields.from_authority %}
+          <div style="font-size: 9.5pt; color: #475569;">{{ fields.from_authority }}</div>
+        {% endif %}
+      </div>
+
+      {% if classification and classification != 'NONE' %}
+        <div class="dv-class" style="margin-top: 20px; margin-bottom: 0;">{{ classification|upper }}</div>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function copyDocViewBody() {
+  var bodyEl = document.getElementById('docViewBody');
+  var btn = document.getElementById('btnCopyDocView');
+  if (!bodyEl || !navigator.clipboard) return;
+  navigator.clipboard.writeText(bodyEl.innerText.trim()).then(function() {
+    if (btn) {
+      var prev = btn.textContent;
+      btn.textContent = 'Copied!';
+      setTimeout(function() { btn.textContent = prev; }, 1600);
+    }
+  });
+}
+</script>
+{% endblock %}

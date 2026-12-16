@@ -141,6 +141,7 @@ WEEKLY_CATEGORY_PRESETS = [
 
 REPORTING_PERIOD_PRESETS = [
     'Current Week (Last 7 Days)',
+    'Since Last Report',
     'Previous Week',
     'This Month to Date',
     'Custom Dates',
@@ -200,11 +201,14 @@ def _parse_date_flexible(val):
     return None
 
 
-def compute_reporting_period_dates(period_name=None, ref_date=None):
+def compute_reporting_period_dates(period_name=None, ref_date=None, last_to_date=None):
     """Compute (from_date_str, to_date_str) in 'DD Mon YYYY' military format."""
     end_dt = _parse_date_flexible(ref_date) or datetime.now()
     name = (period_name or '').lower()
-    if 'previous' in name:
+    if 'since last' in name:
+        last_dt = _parse_date_flexible(last_to_date)
+        start_dt = last_dt if last_dt and last_dt <= end_dt else (end_dt - timedelta(days=7))
+    elif 'previous' in name:
         end_dt = end_dt - timedelta(days=7)
         start_dt = end_dt - timedelta(days=7)
     elif 'month' in name:

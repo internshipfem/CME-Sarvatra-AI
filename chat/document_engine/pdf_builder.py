@@ -601,6 +601,24 @@ def _build_weekly_report_html(fields, body_content, classification):
 
     para_html_parts = []
     for item in parsed:
+        if item.get('is_table') and item.get('rows'):
+            rows_data = item['rows']
+            tbl_rows = []
+            for r_idx, row_vals in enumerate(rows_data):
+                is_hdr = bool(item.get('has_header') and r_idx == 0)
+                tag = 'th' if is_hdr else 'td'
+                bg = ' background: #f1f5f9; font-weight: bold;' if is_hdr else ''
+                cells = ''.join(
+                    f'<{tag} style="border: 1px solid #475569; padding: 4px 6px; text-align: left;{bg}">{_escape(cv)}</{tag}>'
+                    for cv in row_vals
+                )
+                tbl_rows.append(f'<tr>{cells}</tr>')
+            para_html_parts.append(
+                '<table style="width: 100%; border-collapse: collapse; margin: 8px 0 12px 0; font-size: 9.5pt;">'
+                + ''.join(tbl_rows)
+                + '</table>'
+            )
+            continue
         indent_px = 0
         if item['depth'] == 1:
             indent_px = 32
@@ -1430,6 +1448,13 @@ def _build_pdf_pure_python(doc_type, fields, body_content, passcode=None):
                 f"2. For your info & necessary action pl."
             )
         for item in parsed:
+            if item.get('is_table') and item.get('rows'):
+                for r_idx, row_vals in enumerate(item['rows']):
+                    row_line = ' | '.join(str(cv or '') for cv in row_vals)
+                    font_use = 'F2' if (item.get('has_header') and r_idx == 0) else 'F4'
+                    canvas.add_wrapped_paragraph(row_line, font=font_use, size=9.5, left_indent=8.0, space_after=3.0)
+                canvas.y += 4.0
+                continue
             indent_pt = 32.0 if item['depth'] == 1 else (54.0 if item['depth'] >= 2 else 0.0)
             prefix = f"{item['num']}   " if item['num'] else ('• ' if item['is_bullet'] else '')
             text_line = f"{prefix}{item['leadin']}{' ' if item['leadin'] and item['rest'] else ''}{item['rest']}"

@@ -243,6 +243,22 @@ document.addEventListener('DOMContentLoaded', () => {
     // Auto-focus chat input
     const textarea = document.getElementById('chatTextarea');
     if (textarea) textarea.focus();
+
+    // Handle ?clone=<docId> opened from the standalone document viewer tab
+    try {
+        const params = new URLSearchParams(window.location.search || '');
+        const cloneId = params.get('clone');
+        if (cloneId) {
+            cloneDocumentFromId(null, cloneId);
+            if (window.history && window.history.replaceState) {
+                params.delete('clone');
+                const cleanUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '');
+                window.history.replaceState({}, '', cleanUrl);
+            }
+        }
+    } catch (err) {
+        console.warn('Could not process clone query parameter:', err);
+    }
 });
 
 /* ==========================================================================
@@ -535,6 +551,45 @@ function showCopiedFeedback(buttonElement) {
    Chat Interactions & Streaming Pipeline
    ========================================================================== */
 
+let _confirmModalResolver = null;
+
+function resolveConfirmModal(result) {
+    const modal = document.getElementById('sarvatraConfirmModal');
+    if (modal) modal.style.display = 'none';
+    const resolver = _confirmModalResolver;
+    _confirmModalResolver = null;
+    if (typeof resolver === 'function') {
+        resolver(Boolean(result));
+    }
+}
+
+function showConfirmModal(message, options) {
+    const opts = options || {};
+    const modal = document.getElementById('sarvatraConfirmModal');
+    const titleEl = document.getElementById('sarvatraConfirmTitle');
+    const msgEl = document.getElementById('sarvatraConfirmMessage');
+    const okBtn = document.getElementById('sarvatraConfirmOkBtn');
+    if (!modal || !msgEl) {
+        return Promise.resolve(false);
+    }
+    if (typeof _confirmModalResolver === 'function') {
+        _confirmModalResolver(false);
+        _confirmModalResolver = null;
+    }
+    if (titleEl) titleEl.textContent = opts.title || 'Confirm Action';
+    msgEl.textContent = String(message || '');
+    if (okBtn) {
+        okBtn.textContent = opts.okLabel || 'Confirm';
+        okBtn.style.background = opts.danger ? '#b91c1c' : '';
+    }
+    modal.style.display = 'flex';
+    return new Promise((resolve) => {
+        _confirmModalResolver = resolve;
+    });
+}
+window.resolveConfirmModal = resolveConfirmModal;
+window.showConfirmModal = showConfirmModal;
+
 async function sendMessage() {
     if (isGenerating) {
         stopGeneration();
@@ -559,7 +614,11 @@ async function sendMessage() {
     if (reviseStation) {
         const oldStation = getElText('docPaperStation', false) || '(blank)';
         const title = getElText('docPaperSubject', false) || 'Selected draft';
-        if (!window.confirm(`${title}\nStation: ${oldStation} → ${stationChange[1].trim()}\nSave as a new Word version?`)) return;
+        const confirmed = await showConfirmModal(
+            `${title}\nStation: ${oldStation} → ${stationChange[1].trim()}\nSave as a new Word version?`,
+            { title: 'Update Station & Save Version', okLabel: 'Save New Version' }
+        );
+        if (!confirmed) return;
     }
 
     // Hide empty state if present
@@ -588,7 +647,7 @@ async function sendMessage() {
             history.pushState(null, '', `/c/${data.id}/`);
             addNewChatToSidebar(data.id, data.title);
         } catch (e) {
-            alert('Failed to initialize conversation: ' + e);
+            showToast('Failed to initialize conversation: ' + e, 'error');
             return;
         }
     }
@@ -803,7 +862,7 @@ function cancelAllMessageEdits() {
 
 function startEditMessage(buttonElement) {
     if (isGenerating) {
-        alert('Please wait for or stop the current response before editing a message.');
+        showToast('Please wait for or stop the current response before editing a message.', 'error');
         return;
     }
 
@@ -812,7 +871,7 @@ function startEditMessage(buttonElement) {
 
     const messageId = row.dataset.messageId;
     if (!activeConversationId || !messageId) {
-        alert('This message is not ready to edit yet. Please wait a moment and try again.');
+        showToast('This message is not ready to edit yet. Please wait a moment and try again.', 'info');
         return;
     }
 
@@ -890,7 +949,7 @@ async function submitEditMessage(row) {
     const newPrompt = editTextarea ? editTextarea.value.trim() : '';
 
     if (!newPrompt) {
-        alert('Message cannot be empty.');
+        showToast('Message cannot be empty.', 'error');
         if (editTextarea) editTextarea.focus();
         return;
     }
@@ -1129,11 +1188,11 @@ async function uploadSingleFile(file) {
                 };
             }
         } else {
-            alert('File upload failed: ' + (data.error || 'Unknown error'));
+            showToast('File upload failed: ' + (data.error || 'Unknown error'), 'error');
             stagedFiles = stagedFiles.filter(f => f.id !== tempId);
         }
     } catch (e) {
-        alert('File upload failed: ' + e);
+        showToast('File upload failed: ' + e, 'error');
         stagedFiles = stagedFiles.filter(f => f.id !== tempId);
     }
 
@@ -1414,11 +1473,11 @@ async function saveInlineRename(event, id) {
             }
         } else {
             const errData = await res.json().catch(() => ({}));
-            alert('Rename failed: ' + (errData.message || res.statusText));
+            showToast('Rename failed: ' + (errData.message || res.statusText), 'error');
             cancelInlineRename(event, id);
         }
     } catch (e) {
-        alert('Rename failed: ' + e);
+        showToast('Rename failed: ' + e, 'error');
         cancelInlineRename(event, id);
     }
 }
@@ -1510,11 +1569,11 @@ async function confirmInlineDelete(event, id) {
             }
         } else {
             const errData = await res.json().catch(() => ({}));
-            alert('Delete failed: ' + (errData.message || res.statusText));
+            showToast('Delete failed: ' + (errData.message || res.statusText), 'error');
             cancelInlineDelete(event, id);
         }
     } catch (e) {
-        alert('Delete failed: ' + e);
+        showToast('Delete failed: ' + e, 'error');
         cancelInlineDelete(event, id);
     }
 }
@@ -1638,11 +1697,11 @@ async function confirmInlineDocDelete(event, id) {
             }
         } else {
             const errData = await res.json().catch(() => ({}));
-            alert('Delete failed: ' + (errData.error || errData.message || res.statusText));
+            showToast('Delete failed: ' + (errData.error || errData.message || res.statusText), 'error');
             cancelInlineDocDelete(event, id);
         }
     } catch (e) {
-        alert('Delete failed: ' + e);
+        showToast('Delete failed: ' + e, 'error');
         cancelInlineDocDelete(event, id);
     }
 }
@@ -1986,8 +2045,11 @@ function applyClassificationState() {
         btn.setAttribute('title', `Active: ${current.label} (Click to toggle)`);
     }
 
-    if (selectEl && selectEl.value !== current.key) {
-        selectEl.value = current.key;
+    if (selectEl) {
+        selectEl.className = `studio-class-select ${current.btnClass}`;
+        if (selectEl.value !== current.key) {
+            selectEl.value = current.key;
+        }
     }
 
     // Update Paper sheet stamps (Hide completely if NONE)
@@ -2219,23 +2281,16 @@ const DOC_DEFINITIONS = {
             {
                 name: 'report_category',
                 label: 'Primary Focus / Category',
-                type: 'select',
-                optional: true,
-                options: (SARVATRA_PRESETS && SARVATRA_PRESETS.weekly_categories) || [
-                    'General Weekly Update (All Sections)',
-                    'IR&D Projects & Trials',
-                    'Visits & Industry Interactions',
-                    'Internships & Academic Courses',
-                    'VC, Seminars & Briefings',
-                    'Training & MES Works'
-                ]
+                placeholder: 'Select or type custom focus (e.g. IR&D Projects & Trials)',
+                optional: true
             },
             { name: 'to_name', label: 'Addressee HQ', list: 'weeklyAddresseeList', placeholder: 'e.g. HQ FE&M', optional: true, rowGroup: 'weekly_target' },
             { name: 'unit_code', label: 'Unit / Cell Code', list: 'unitCodeList', placeholder: 'e.g. SCRI, FCE', optional: true, rowGroup: 'weekly_target' },
             {
                 name: 'section_snippet',
                 label: 'Quick-Insert Section',
-                type: 'snippet_select',
+                type: 'snippet_combo',
+                placeholder: 'Pick template or type custom section + Enter to insert...',
                 optional: true,
                 options: (SARVATRA_PRESETS && SARVATRA_PRESETS.weekly_snippets) || []
             },
@@ -2305,14 +2360,11 @@ function switchModalDocType(docType, preserveDoc = false) {
         updateStudioLockState(false, false);
     }
     
-    // Update pill buttons
-    document.querySelectorAll('.doc-type-selector-pills .pill-btn').forEach(btn => {
-        if (btn.getAttribute('data-type') === docType) {
-            btn.classList.add('active');
-        } else {
-            btn.classList.remove('active');
-        }
-    });
+    // Sync Studio Doc Type compact dropdown
+    const studioTypeSel = document.getElementById('studioDocTypeSelect');
+    if (studioTypeSel && studioTypeSel.value !== docType) {
+        studioTypeSel.value = docType;
+    }
 
     const def = DOC_DEFINITIONS[docType] || DOC_DEFINITIONS.formal_letter;
     const modalIcon = document.getElementById('docModalIcon');
@@ -2349,6 +2401,7 @@ function switchModalDocType(docType, preserveDoc = false) {
 
     renderModalFields(def);
     loadFieldSuggestions(docType);
+    loadCarryForwardDocuments(docType, preserveDoc);
 
     if (!preserveDoc) {
         const lhSelect = document.getElementById('doc_field_letterhead_preset');
@@ -2429,50 +2482,32 @@ function buildStudioFieldControl(field, isRequired) {
     label.textContent = field.label;
 
     let input;
-    if (field.type === 'select' || field.type === 'snippet_select') {
+    if (field.type === 'select') {
         input = document.createElement('select');
         input.className = 'doc-input';
-        if (field.type === 'snippet_select') {
-            const defOpt = document.createElement('option');
-            defOpt.value = '';
-            defOpt.textContent = '-- Insert section template --';
-            input.appendChild(defOpt);
-            (field.options || []).forEach(opt => {
-                const optionEl = document.createElement('option');
-                if (opt && typeof opt === 'object') {
-                    optionEl.value = opt.template || opt.value || '';
-                    optionEl.textContent = opt.label || opt.id || '';
-                } else {
-                    optionEl.value = opt;
-                    optionEl.textContent = opt;
-                }
-                input.appendChild(optionEl);
-            });
-            input.addEventListener('change', function() {
-                const snippetText = (this.value || '').trim();
-                if (!snippetText) return;
-                const kp = document.getElementById('doc_field_key_points');
-                if (kp) {
-                    const existing = kp.value.trim();
-                    kp.value = existing ? `${existing}\n${snippetText}` : snippetText;
-                    autoExpandTextarea(kp);
-                    kp.focus();
-                }
-                this.value = '';
-            });
-        } else {
-            (field.options || []).forEach(opt => {
-                const optionEl = document.createElement('option');
-                if (opt && typeof opt === 'object') {
-                    optionEl.value = opt.value !== undefined ? opt.value : (opt.label || '');
-                    optionEl.textContent = opt.label || opt.value || '';
-                } else {
-                    optionEl.value = opt;
-                    optionEl.textContent = opt;
-                }
-                input.appendChild(optionEl);
-            });
-        }
+        (field.options || []).forEach(opt => {
+            const optionEl = document.createElement('option');
+            if (opt && typeof opt === 'object') {
+                optionEl.value = opt.value !== undefined ? opt.value : (opt.label || '');
+                optionEl.textContent = opt.label || opt.value || '';
+            } else {
+                optionEl.value = opt;
+                optionEl.textContent = opt;
+            }
+            input.appendChild(optionEl);
+        });
+    } else if (field.type === 'snippet_combo') {
+        input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'doc-input';
+        input.name = field.name;
+        input.id = `doc_field_${field.name}`;
+        input.placeholder = field.placeholder || 'Pick template or type custom line + Enter...';
+        input.required = false;
+        group.appendChild(label);
+        group.appendChild(input);
+        _attachSnippetCombobox(input, field.options || []);
+        return group;
     } else if (field.type === 'textarea') {
         input = document.createElement('textarea');
         input.className = 'doc-textarea';
@@ -2492,14 +2527,14 @@ function buildStudioFieldControl(field, isRequired) {
 
     input.name = field.name;
     input.id = `doc_field_${field.name}`;
-    if (field.type !== 'select' && field.type !== 'snippet_select') {
+    if (field.type !== 'select') {
         input.placeholder = field.placeholder || '';
         input.required = false;
     }
 
     group.appendChild(label);
     group.appendChild(input);
-    if (field.type !== 'select' && field.type !== 'snippet_select') {
+    if (field.type !== 'select') {
         attachSmartCombobox(input, field.name);
     }
     return group;
@@ -2593,6 +2628,7 @@ function collectCurrentFormFields() {
     if (form) {
         const fd = new FormData(form);
         for (const [k, v] of fd.entries()) {
+            if (k === 'section_snippet') continue;
             if (v && v.trim().length > 0) fields[k] = v.trim();
         }
     }
@@ -2848,6 +2884,26 @@ function setupLivePreviewSync() {
             if (el) el.textContent = ccInput.value.trim();
         };
     }
+
+    const liveBodyInput = document.getElementById('doc_field_key_points') || document.getElementById('doc_field_agenda_items');
+    if (liveBodyInput) {
+        liveBodyInput.oninput = () => {
+            if (currentGeneratedDocId) return;
+            const paperBody = document.getElementById('paperBodyContent');
+            if (!paperBody) return;
+            const raw = String(liveBodyInput.value || '');
+            if (raw.trim()) {
+                paperBody.innerHTML = '<div style="font-size:0.7rem;color:#64748b;margin-bottom:8px;font-style:italic;">Live Draft Preview — click Generate Document to polish & finalize</div>' + renderWeeklyParagraphHtml(raw);
+            } else {
+                const isWeekly = currentDocType === 'weekly_report';
+                const emptyTitle = isWeekly ? "Commander's Weekly Update Ready" : 'Awaiting Formulation Directives';
+                const emptySub = isWeekly
+                    ? 'All fields are optional. Pick a reporting period, add updates or insert section templates on the left, then click <strong>"Generate Document"</strong>.'
+                    : 'Enter addressee, subject, and operational brief on the left, then click <strong>"Generate Document"</strong> to draft your official military document.';
+                paperBody.innerHTML = `<div class="paper-draft-placeholder"><div class="placeholder-watermark"><div class="placeholder-title">${emptyTitle}</div><div class="placeholder-sub">${emptySub}</div></div></div>`;
+            }
+        };
+    }
 }
 
 async function startDocumentCreation(docType, initialMessage = '') {
@@ -2894,6 +2950,7 @@ async function startDocumentCreation(docType, initialMessage = '') {
             }
 
             if (data.auto_filled) {
+                window._lastWeeklyToDate = data.auto_filled.last_weekly_to_date || '';
                 if (data.auto_filled.letterhead_preset) {
                     const lhEl = document.getElementById('doc_field_letterhead_preset');
                     if (lhEl) lhEl.value = data.auto_filled.letterhead_preset;
@@ -3027,10 +3084,10 @@ async function submitGenerateDocument() {
             const emptyState = document.getElementById('emptyState');
             if (emptyState) emptyState.style.display = 'none';
         } else {
-            alert('Generation error: ' + (data.error || 'Unknown error'));
+            showToast('Generation error: ' + (data.error || 'Unknown error'), 'error');
         }
     } catch (err) {
-        alert('Communication error: ' + err.message);
+        showToast('Communication error: ' + err.message, 'error');
     } finally {
         if (btnSubmit) btnSubmit.disabled = false;
         if (btnText) btnText.textContent = 'Generate Document';
@@ -3472,7 +3529,7 @@ async function confirmPdfSaveAs() {
         closePdfSaveAsModal();
     } catch (err) {
         const msg = 'PDF export error: ' + err.message;
-        typeof showToast === 'function' ? showToast(msg, 'error') : alert(msg);
+        showToast(msg, 'error');
     } finally {
         if (btn) btn.disabled = false;
     }
@@ -3502,7 +3559,7 @@ async function handleDocumentPdfDownload() {
             }
             if (!err || !['SecurityError', 'NotAllowedError', 'TypeError'].includes(err.name)) {
                 const msg = 'PDF export error: ' + err.message;
-                typeof showToast === 'function' ? showToast(msg, 'error') : alert(msg);
+                showToast(msg, 'error');
                 return;
             }
         }
@@ -3527,7 +3584,7 @@ async function handleDocumentPdfDownload() {
             _triggerBrowserBlobDownload(blob, serverFilename || suggestedName);
         } catch (err) {
             const msg = 'PDF export error: ' + err.message;
-            typeof showToast === 'function' ? showToast(msg, 'error') : alert(msg);
+            showToast(msg, 'error');
         }
     }
 }
@@ -3660,10 +3717,10 @@ async function handleDocumentRegenerate(restorePrevious = false) {
             addDocumentToSidebar(doc);
             loadFieldSuggestions(currentDocType);
         } else {
-            alert('Regeneration error: ' + (data.error || 'Failed'));
+            showToast('Regeneration error: ' + (data.error || 'Failed'), 'error');
         }
     } catch (err) {
-        alert('Communication error: ' + err.message);
+        showToast('Communication error: ' + err.message, 'error');
     } finally {
         if (btn) btn.disabled = false;
     }
@@ -3676,6 +3733,28 @@ function formatMilDateObj(dt) {
     const m = WEEKLY_MONTH_NAMES[dt.getMonth()];
     const y = dt.getFullYear();
     return `${d} ${m} ${y}`;
+}
+
+function parseWeeklyDateInput(val) {
+    const s = String(val || '').trim();
+    if (!s) return null;
+    const m = s.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{2,4})$/);
+    if (m) {
+        const day = parseInt(m[1], 10);
+        const monAbbr = m[2].slice(0, 3).toLowerCase();
+        const monIdx = WEEKLY_MONTH_NAMES.findIndex(x => x.toLowerCase() === monAbbr);
+        let yr = parseInt(m[3], 10);
+        if (m[3].length === 2) yr += 2000;
+        if (monIdx !== -1 && !isNaN(day) && !isNaN(yr)) {
+            return new Date(yr, monIdx, day);
+        }
+    }
+    const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (iso) {
+        return new Date(parseInt(iso[1], 10), parseInt(iso[2], 10) - 1, parseInt(iso[3], 10));
+    }
+    const fallback = new Date(s);
+    return isNaN(fallback.getTime()) ? null : fallback;
 }
 
 function parseWeeklyShortDateParts(val) {
@@ -3704,7 +3783,17 @@ function computeWeeklyDates(periodName) {
     const today = new Date();
     let start = new Date(today.getTime());
     let end = new Date(today.getTime());
-    if (label.indexOf('previous') !== -1) {
+    if (label.indexOf('since last') !== -1) {
+        const carrySel = document.getElementById('carryPrevDocSelect');
+        const selectedDoc = carrySel && _carryDocsMap[carrySel.value];
+        const refTo = (selectedDoc && selectedDoc.fields && selectedDoc.fields.to_date) || window._lastWeeklyToDate || '';
+        const parsed = parseWeeklyDateInput(refTo);
+        if (parsed && parsed.getTime() <= today.getTime()) {
+            start = parsed;
+        } else {
+            start.setDate(today.getDate() - 7);
+        }
+    } else if (label.indexOf('previous') !== -1) {
         start.setDate(today.getDate() - 14);
         end.setDate(today.getDate() - 7);
     } else if (label.indexOf('month') !== -1) {
@@ -3804,37 +3893,106 @@ function splitWeeklyLeadIn(text) {
     return { leadin: '', rest: stripped };
 }
 
+function _isPipeTableLine(line) {
+    return Boolean(line && line.indexOf('|') !== -1 && (line.match(/\|/g) || []).length >= 2);
+}
+
+function _isTableSeparatorLine(line) {
+    const stripped = String(line || '').trim().replace(/^\|+|\|+$/g, '');
+    if (!stripped) return false;
+    const cells = stripped.split('|');
+    return cells.length > 0 && cells.every(c => /^\s*:?-{2,}:?\s*$/.test(c));
+}
+
+function _splitPipeTableRow(line) {
+    let s = String(line || '').trim();
+    if (s.startsWith('|')) s = s.slice(1);
+    if (s.endsWith('|')) s = s.slice(0, -1);
+    return s.split('|').map(c => c.trim());
+}
+
+function _renderPipeTableHtml(tableLines) {
+    const rows = [];
+    let hasHeader = false;
+    tableLines.forEach((rawLine, idx) => {
+        if (_isTableSeparatorLine(rawLine)) {
+            if (idx === 1 && rows.length === 1) {
+                hasHeader = true;
+            }
+            return;
+        }
+        rows.push(_splitPipeTableRow(rawLine));
+    });
+    if (rows.length === 0) return '';
+    const colCount = rows.reduce((maxC, r) => Math.max(maxC, r.length), 0);
+    let html = '<table class="paper-table">';
+    rows.forEach((row, rIdx) => {
+        const isHeadRow = (rIdx === 0 && (hasHeader || rows.length > 1));
+        if (rIdx === 0 && isHeadRow) html += '<thead>';
+        if (rIdx === 1 || (!isHeadRow && rIdx === 0)) {
+            if (rIdx === 0) html += '<tbody>';
+        }
+        html += '<tr>';
+        for (let c = 0; c < colCount; c++) {
+            const cellText = escapeHtml(row[c] !== undefined ? row[c] : '');
+            const tag = isHeadRow ? 'th' : 'td';
+            html += `<${tag}>${cellText}</${tag}>`;
+        }
+        html += '</tr>';
+        if (rIdx === 0 && isHeadRow) {
+            html += '</thead><tbody>';
+        }
+    });
+    html += '</tbody></table>';
+    return html;
+}
+
 function renderWeeklyParagraphHtml(rawContent) {
-    return (rawContent || '').split('\n')
-        .map(p => p.trim())
-        .filter(p => p.length > 0)
-        .map(line => {
-            let indentPx = 0;
-            if (/^\d+\.\d+\.\d+\.?\s+/.test(line)) {
-                indentPx = 44;
-            } else if (/^\d+\.\d+\.?\s+/.test(line) || /^\([a-z0-9]+\)\s+/i.test(line) || /^[a-z]\)\s+/i.test(line)) {
-                indentPx = 24;
+    const lines = (rawContent || '').split('\n').map(p => p.trim()).filter(p => p.length > 0);
+    const blocks = [];
+    let idx = 0;
+    while (idx < lines.length) {
+        if (_isPipeTableLine(lines[idx])) {
+            const tableLines = [];
+            while (idx < lines.length && _isPipeTableLine(lines[idx])) {
+                tableLines.push(lines[idx]);
+                idx += 1;
             }
-
-            let innerHtml = '';
-            const numMatch = line.match(/^(\d+(?:\.\d+)*\.?|\([a-z0-9]+\)|[a-z]\)|[-•])\s+(.*)$/i);
-            const prefix = numMatch ? `${numMatch[1]} ` : '';
-            const restBody = numMatch ? numMatch[2].trim() : line;
-            const split = splitWeeklyLeadIn(restBody);
-            const isClosing = /(?:given in|given below|succeeding|for your info|for info|necessary action)/i.test(restBody);
-
-            if (split.leadin) {
-                innerHtml = `<strong>${escapeHtml(prefix + split.leadin)}</strong> ${escapeHtml(split.rest)}`;
-            } else if (numMatch && restBody.split(/\s+/).length <= 6 && restBody.length <= 55 && !isClosing) {
-                innerHtml = `<strong>${escapeHtml(prefix + restBody)}</strong>`;
-            } else {
-                innerHtml = escapeHtml(line);
+            const tableHtml = _renderPipeTableHtml(tableLines);
+            if (tableHtml) {
+                blocks.push(tableHtml);
+                continue;
             }
+        }
 
-            const topMargin = isClosing && /^(?:for your info|for your necessary|submitted for)/i.test(restBody) ? ' margin-top: 10px;' : '';
-            return `<p class="paper-para" style="margin-left: ${indentPx}px; text-indent: 0;${topMargin}">${innerHtml}</p>`;
-        })
-        .join('');
+        const line = lines[idx];
+        idx += 1;
+        let indentPx = 0;
+        if (/^\d+\.\d+\.\d+\.?\s+/.test(line)) {
+            indentPx = 44;
+        } else if (/^\d+\.\d+\.?\s+/.test(line) || /^\([a-z0-9]+\)\s+/i.test(line) || /^[a-z]\)\s+/i.test(line)) {
+            indentPx = 24;
+        }
+
+        let innerHtml = '';
+        const numMatch = line.match(/^(\d+(?:\.\d+)*\.?|\([a-z0-9]+\)|[a-z]\)|[-•])\s+(.*)$/i);
+        const prefix = numMatch ? `${numMatch[1]} ` : '';
+        const restBody = numMatch ? numMatch[2].trim() : line;
+        const split = splitWeeklyLeadIn(restBody);
+        const isClosing = /(?:given in|given below|succeeding|for your info|for info|necessary action)/i.test(restBody);
+
+        if (split.leadin) {
+            innerHtml = `<strong>${escapeHtml(prefix + split.leadin)}</strong> ${escapeHtml(split.rest)}`;
+        } else if (numMatch && restBody.split(/\s+/).length <= 6 && restBody.length <= 55 && !isClosing) {
+            innerHtml = `<strong>${escapeHtml(prefix + restBody)}</strong>`;
+        } else {
+            innerHtml = escapeHtml(line);
+        }
+
+        const topMargin = isClosing && /^(?:for your info|for your necessary|submitted for)/i.test(restBody) ? ' margin-top: 10px;' : '';
+        blocks.push(`<p class="paper-para" style="margin-left: ${indentPx}px; text-indent: 0;${topMargin}">${innerHtml}</p>`);
+    }
+    return blocks.join('');
 }
 
 function renderDocumentPaperPreview(doc, fields) {
@@ -3949,7 +4107,7 @@ function renderDocumentPaperPreview(doc, fields) {
 
     let paragraphsHtml = '';
     if (hasContent) {
-        if (isWeekly) {
+        if (isWeekly || doc.generated_content.indexOf('|') !== -1) {
             paragraphsHtml = renderWeeklyParagraphHtml(doc.generated_content);
         } else {
             paragraphsHtml = (doc.generated_content || '').split('\n')
@@ -4145,9 +4303,10 @@ function addDocumentToSidebar(doc) {
     const docId = doc.document_id || doc.id;
     if (!docId) return;
 
-    // Check if item already exists in sidebar
+    const resolvedDocType = doc.doc_type || doc.document_type || '';
     const existing = list.querySelector(`.doc-sidebar-item[data-doc-id="${docId}"]`);
     if (existing) {
+        if (resolvedDocType) existing.setAttribute('data-doc-type', resolvedDocType);
         const titleSpan = existing.querySelector('.doc-item-title');
         const metaSpan = existing.querySelector('.doc-item-meta');
         if (titleSpan) {
@@ -4156,6 +4315,7 @@ function addDocumentToSidebar(doc) {
         if (metaSpan) {
             metaSpan.textContent = `${doc.file_size} • v${doc.version || 1}${doc.is_locked ? ' • Locked' : ''}`;
         }
+        filterSidebarDocuments();
         return;
     }
 
@@ -4163,6 +4323,7 @@ function addDocumentToSidebar(doc) {
     item.id = `doc-item-${docId}`;
     item.className = `doc-sidebar-item ${doc.is_locked ? 'is-locked' : ''}`;
     item.setAttribute('data-doc-id', docId);
+    item.setAttribute('data-doc-type', resolvedDocType);
     item.setAttribute('data-locked', doc.is_locked ? 'true' : 'false');
     item.title = doc.is_locked ? `🔒 Locked Document: ${doc.title}` : `Click to preview ${doc.title}`;
     item.onclick = (e) => handleDocItemClick(e, docId, Boolean(doc.is_locked));
@@ -4188,6 +4349,19 @@ function addDocumentToSidebar(doc) {
             <span class="doc-item-meta">${doc.file_size} • v${doc.version || 1}${doc.is_locked ? ' • Locked' : ''}</span>
         </div>
         <div class="doc-item-actions">
+            <a href="/documents/${docId}/view/" target="_blank" rel="noopener" class="btn-icon-sm" title="Open in new tab to view / compare" onclick="event.stopPropagation();">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                    <polyline points="15 3 21 3 21 9"></polyline>
+                    <line x1="10" y1="14" x2="21" y2="3"></line>
+                </svg>
+            </a>
+            <button type="button" class="btn-icon-sm" title="Clone into a new draft" onclick="cloneDocumentFromId(event, '${docId}')">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+            </button>
             <button type="button" class="btn-icon-sm delete delete-doc-btn" data-id="${docId}" title="Delete document" onclick="startInlineDocDelete(event, '${docId}')">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <polyline points="3 6 5 6 21 6"></polyline>
@@ -4210,7 +4384,59 @@ function addDocumentToSidebar(doc) {
     if (badge) {
         badge.textContent = list.querySelectorAll('.doc-sidebar-item').length;
     }
+    filterSidebarDocuments();
 }
+
+let _sidebarDocTypeFilter = 'all';
+
+function setSidebarDocTypeFilter(filterKey, btnEl) {
+    _sidebarDocTypeFilter = filterKey || 'all';
+    document.querySelectorAll('#sidebarDocTypePills .sidebar-doc-filter-btn').forEach(btn => {
+        btn.classList.toggle('active', btn === btnEl || btn.getAttribute('data-doc-filter') === _sidebarDocTypeFilter);
+    });
+    filterSidebarDocuments();
+}
+
+function filterSidebarDocuments() {
+    const list = document.getElementById('sidebarDocList');
+    if (!list) return;
+    const searchEl = document.getElementById('sidebarDocSearch');
+    const query = searchEl ? String(searchEl.value || '').trim().toLowerCase() : '';
+    const letterTypes = ['formal_letter', 'office_memo', 'note_sheet', 'leave_application'];
+
+    let visibleCount = 0;
+    const items = list.querySelectorAll('.doc-sidebar-item');
+    items.forEach(item => {
+        const docType = String(item.getAttribute('data-doc-type') || '');
+        const titleEl = item.querySelector('.doc-item-title');
+        const metaEl = item.querySelector('.doc-item-meta');
+        const haystack = ((titleEl ? titleEl.textContent : '') + ' ' + (metaEl ? metaEl.textContent : '') + ' ' + docType).toLowerCase();
+
+        let typeOk = true;
+        if (_sidebarDocTypeFilter === 'weekly_report') {
+            typeOk = (docType === 'weekly_report');
+        } else if (_sidebarDocTypeFilter === 'letters') {
+            typeOk = letterTypes.indexOf(docType) !== -1;
+        } else if (_sidebarDocTypeFilter === 'other') {
+            typeOk = (docType !== 'weekly_report' && letterTypes.indexOf(docType) === -1);
+        }
+
+        const queryOk = !query || haystack.indexOf(query) !== -1;
+        const show = typeOk && queryOk;
+        item.style.display = show ? '' : 'none';
+        if (show) visibleCount += 1;
+    });
+
+    const badge = document.getElementById('docCountBadge');
+    if (badge) {
+        badge.textContent = (query || _sidebarDocTypeFilter !== 'all')
+            ? `${visibleCount}/${items.length}`
+            : String(items.length);
+    }
+}
+
+window.setSidebarDocTypeFilter = setSidebarDocTypeFilter;
+window.filterSidebarDocuments = filterSidebarDocuments;
 
 
 /* ==========================================================================
@@ -4334,7 +4560,7 @@ async function handleApplyDocumentLock() {
     const encryptExport = checkEnc ? checkEnc.checked : true;
 
     if (pin.length < 4) {
-        alert('Security PIN / Passcode must be at least 4 characters long.');
+        showToast('Security PIN / Passcode must be at least 4 characters long.', 'error');
         if (pinInput) pinInput.focus();
         return;
     }
@@ -4447,12 +4673,12 @@ async function handleRemoveDocumentLock() {
             }
 
             closeDocumentSecurityModal();
-            alert('Security lock removed successfully. Document is now fully unlocked.');
+            showToast('Security lock removed. Document is now unlocked.', 'success');
         } else {
-            alert('Unlock error: ' + (data.error || 'Incorrect security PIN.'));
+            showToast('Unlock error: ' + (data.error || 'Incorrect security PIN.'), 'error');
         }
     } catch (err) {
-        alert('Communication error: ' + err.message);
+        showToast('Communication error: ' + err.message, 'error');
     }
 }
 
@@ -4574,8 +4800,12 @@ function loadDocumentIntoStudio(doc) {
     const restore = document.getElementById('restorePreviousVersion');
     previous.hidden = restore.hidden = !doc.previous_version_id;
     previous.onclick = event => handleArchiveDocumentClick(event, doc.previous_version_id, false);
-    restore.onclick = () => {
-        if (window.confirm('Save the previous content as a new version of this draft?')) {
+    restore.onclick = async () => {
+        const confirmed = await showConfirmModal(
+            'Save the previous content as a new version of this draft?',
+            { title: 'Restore Previous Version', okLabel: 'Restore Version' }
+        );
+        if (confirmed) {
             handleDocumentRegenerate(true);
         }
     };
@@ -5089,7 +5319,11 @@ async function setDefaultSig(id) {
 }
 
 async function deleteSig(id) {
-    if (!confirm('Are you sure you want to remove this signature file?')) return;
+    const confirmed = await showConfirmModal(
+        'Are you sure you want to remove this signature file?',
+        { title: 'Remove Signature Asset', okLabel: 'Remove', danger: true }
+    );
+    if (!confirmed) return;
     try {
         const resp = await fetch(`/api/signatures/${id}/delete/`, {
             method: 'POST',
@@ -5278,11 +5512,19 @@ document.addEventListener('keydown', function(e) {
             if (sendBtn) sendBtn.click();
             return;
         }
-        const studioRegen = document.getElementById('docRegenerateComment');
-        if (document.activeElement === studioRegen) {
-            e.preventDefault();
-            handleDocumentRegenerate();
-            return;
+        const studioOverlay = document.getElementById('documentModalOverlay');
+        if (studioOverlay && studioOverlay.classList.contains('active')) {
+            const studioRegen = document.getElementById('docRegenerateComment');
+            if (document.activeElement === studioRegen) {
+                e.preventDefault();
+                handleDocumentRegenerate();
+                return;
+            }
+            if (document.activeElement && studioOverlay.contains(document.activeElement)) {
+                e.preventDefault();
+                handleDocumentRegenerate();
+                return;
+            }
         }
     }
 
@@ -5301,6 +5543,12 @@ document.addEventListener('keydown', function(e) {
 
     // 3. Escape -> Close highest active modal
     if (e.key === 'Escape') {
+        const confirmModal = document.getElementById('sarvatraConfirmModal');
+        if (confirmModal && confirmModal.style.display === 'flex') {
+            resolveConfirmModal(false);
+            return;
+        }
+
         const openCombo = document.querySelector('.smart-combo-menu.is-open');
         if (openCombo) {
             closeAllSmartCombos();
@@ -5378,26 +5626,37 @@ window.printPdfFrame = printPdfFrame;
    ========================================================================= */
 
 let fieldSuggestionsCache = {};
-let suggestionCategoriesMeta = [
-    { key: 'recipient', label: 'Recipients (To)', multi: false },
-    { key: 'cc_distribution', label: 'CC / Distribution / Attendees', multi: true },
-    { key: 'subject', label: 'Subjects & Titles', multi: false },
-    { key: 'venue', label: 'Venues', multi: false },
-    { key: 'chairperson', label: 'Chairpersons', multi: false },
-    { key: 'authority', label: 'Authorities', multi: false },
-    { key: 'leave_type', label: 'Leave Types', multi: false },
-    { key: 'station_address', label: 'Leave / Contact Addresses', multi: false },
-    { key: 'relieving_officer', label: 'Relieving Officers', multi: false },
-    { key: 'enclosures', label: 'Enclosures', multi: false },
-    { key: 'action_required', label: 'Action Required', multi: false },
-    { key: 'references', label: 'References', multi: false },
-    { key: 'from_name', label: 'Signatory Names', multi: false },
-    { key: 'from_rank', label: 'Ranks', multi: false },
-    { key: 'from_appointment', label: 'Appointments / Roles', multi: false },
-    { key: 'from_authority', label: 'Signing Authorities (For)', multi: false },
-    { key: 'from_department', label: 'Departments / Wings', multi: false },
-    { key: 'station', label: 'Stations / Locations', multi: false }
+let suggestionGroupsMeta = [
+    { key: 'routing', label: 'Addressees & Routing' },
+    { key: 'content', label: 'Content & Subject' },
+    { key: 'officer', label: 'Officer & Signatory' },
+    { key: 'meetings_leave', label: 'Meetings & Leave' }
 ];
+let suggestionCategoriesMeta = [
+    { key: 'recipient', label: 'Recipients (To)', multi: false, group: 'routing' },
+    { key: 'cc_distribution', label: 'CC / Distribution / Attendees', multi: true, group: 'routing' },
+    { key: 'authority', label: 'Authorities', multi: false, group: 'routing' },
+    { key: 'references', label: 'References', multi: false, group: 'routing' },
+    { key: 'subject', label: 'Subjects & Titles', multi: false, group: 'content' },
+    { key: 'report_category', label: 'Weekly Focus / Categories', multi: false, group: 'content' },
+    { key: 'action_required', label: 'Action Required', multi: false, group: 'content' },
+    { key: 'enclosures', label: 'Enclosures', multi: false, group: 'content' },
+    { key: 'from_name', label: 'Signatory Names', multi: false, group: 'officer' },
+    { key: 'from_rank', label: 'Ranks', multi: false, group: 'officer' },
+    { key: 'from_appointment', label: 'Appointments / Roles', multi: false, group: 'officer' },
+    { key: 'from_authority', label: 'Signing Authorities (For)', multi: false, group: 'officer' },
+    { key: 'from_department', label: 'Departments / Wings', multi: false, group: 'officer' },
+    { key: 'station', label: 'Stations / Locations', multi: false, group: 'officer' },
+    { key: 'venue', label: 'Venues', multi: false, group: 'meetings_leave' },
+    { key: 'chairperson', label: 'Chairpersons', multi: false, group: 'meetings_leave' },
+    { key: 'leave_type', label: 'Leave Types', multi: false, group: 'meetings_leave' },
+    { key: 'station_address', label: 'Leave / Contact Addresses', multi: false, group: 'meetings_leave' },
+    { key: 'relieving_officer', label: 'Relieving Officers', multi: false, group: 'meetings_leave' }
+];
+let _activeSuggGroup = 'routing';
+let _activeSuggScope = 'all';
+let _carryDocsList = [];
+let _carryDocsMap = {};
 let suggestionFieldMap = {
     to_name: 'recipient',
     to: 'recipient',
@@ -5408,6 +5667,7 @@ let suggestionFieldMap = {
     subject: 'subject',
     title: 'subject',
     meeting_title: 'subject',
+    report_category: 'report_category',
     venue: 'venue',
     chairperson: 'chairperson',
     authority: 'authority',
@@ -5889,6 +6149,250 @@ function attachSmartCombobox(input, fieldName) {
     });
 }
 
+function _insertWeeklySnippetText(rawText) {
+    const snippetText = String(rawText || '').trim();
+    if (!snippetText) return;
+    const kp = document.getElementById('doc_field_key_points');
+    if (kp) {
+        const existing = kp.value.trim();
+        kp.value = existing ? `${existing}\n${snippetText}` : snippetText;
+        autoExpandTextarea(kp);
+        kp.dispatchEvent(new Event('input', { bubbles: true }));
+        kp.focus();
+    }
+}
+
+async function _saveCustomSectionSnippet(rawText) {
+    const snippetText = String(rawText || '').trim();
+    if (!snippetText) return;
+    _insertWeeklySnippetText(snippetText);
+    try {
+        const resp = await fetch('/api/field-suggestions/add/', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': getCsrfToken()
+            },
+            body: JSON.stringify({
+                category: 'section_snippet',
+                value: snippetText,
+                is_pinned: false,
+                is_global: false
+            })
+        });
+        const data = await resp.json();
+        if (resp.ok && data.status === 'ok') {
+            if (!Array.isArray(fieldSuggestionsCache.section_snippet)) {
+                fieldSuggestionsCache.section_snippet = [];
+            }
+            const exists = fieldSuggestionsCache.section_snippet.some(s => String(s.value || '').toLowerCase() === snippetText.toLowerCase());
+            if (!exists && data.item) {
+                fieldSuggestionsCache.section_snippet.unshift(data.item);
+            }
+            showToast('Saved snippet to Quick-Insert Section', 'success');
+        }
+    } catch (err) {
+        console.warn('Could not persist custom snippet:', err);
+    }
+}
+
+function _buildMergedSectionSnippets(baseOpts) {
+    const merged = (Array.isArray(baseOpts) ? baseOpts : []).slice();
+    const seen = new Set(merged.map(o => o.template.toLowerCase()));
+    const saved = Array.isArray(fieldSuggestionsCache.section_snippet) ? fieldSuggestionsCache.section_snippet : [];
+    saved.forEach(item => {
+        const val = String(item.value || '').trim();
+        if (!val || seen.has(val.toLowerCase())) return;
+        seen.add(val.toLowerCase());
+        const dotIdx = val.indexOf('.');
+        const colonIdx = val.indexOf(':');
+        let cut = -1;
+        if (dotIdx > 3 && dotIdx <= 48) cut = dotIdx;
+        else if (colonIdx > 3 && colonIdx <= 48) cut = colonIdx;
+        const lbl = cut > 0 ? val.slice(0, cut) : (val.length > 44 ? val.slice(0, 44) + '...' : val);
+        merged.push({ label: `${lbl} (Saved)`, template: val, isSaved: true });
+    });
+    return merged;
+}
+
+function _attachSnippetCombobox(input, options) {
+    if (!input || input.dataset.snippetComboAttached === '1') return;
+    _bindComboGlobalClose();
+    input.dataset.snippetComboAttached = '1';
+    input.setAttribute('autocomplete', 'off');
+
+    const parent = input.parentElement;
+    if (!parent) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'smart-combo-wrap';
+    parent.insertBefore(wrap, input);
+    wrap.appendChild(input);
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'smart-combo-toggle';
+    toggleBtn.tabIndex = -1;
+    toggleBtn.title = 'Show section templates';
+    toggleBtn.setAttribute('aria-label', 'Show section templates');
+    toggleBtn.innerHTML = '&#9662;';
+    wrap.appendChild(toggleBtn);
+
+    const menu = document.createElement('div');
+    menu.className = 'smart-combo-menu';
+    menu.setAttribute('role', 'listbox');
+    wrap.appendChild(menu);
+
+    const normalizedOpts = (Array.isArray(options) ? options : []).map(opt => {
+        if (opt && typeof opt === 'object') {
+            return {
+                label: String(opt.label || opt.id || ''),
+                template: String(opt.template || opt.value || '')
+            };
+        }
+        return { label: String(opt || ''), template: String(opt || '') };
+    }).filter(o => o.template);
+
+    let activeIdx = -1;
+    let filtered = [];
+
+    function closeMenu() {
+        activeIdx = -1;
+        menu.classList.remove('is-open');
+        toggleBtn.classList.remove('is-open');
+    }
+
+    function renderList() {
+        const rawTyped = String(input.value || '').trim();
+        const q = rawTyped.toLowerCase();
+        const combinedOpts = _buildMergedSectionSnippets(normalizedOpts);
+        filtered = q
+            ? combinedOpts.filter(o =>
+                o.label.toLowerCase().indexOf(q) !== -1 ||
+                o.template.toLowerCase().indexOf(q) !== -1)
+            : combinedOpts.slice();
+
+        menu.innerHTML = '';
+        if (filtered.length === 0) {
+            const hint = document.createElement('div');
+            hint.className = 'smart-combo-empty';
+            hint.textContent = q
+                ? 'Press Enter to insert into Weekly Updates'
+                : 'No section templates available';
+            menu.appendChild(hint);
+        }
+
+        filtered.forEach((opt, idx) => {
+            const row = document.createElement('div');
+            row.className = 'smart-combo-item' + (idx === activeIdx ? ' is-active' : '');
+            row.setAttribute('role', 'option');
+
+            const textCol = document.createElement('div');
+            textCol.style.display = 'flex';
+            textCol.style.flexDirection = 'column';
+            textCol.style.gap = '2px';
+            textCol.style.minWidth = '0';
+
+            const lbl = document.createElement('span');
+            lbl.className = 'smart-combo-text';
+            lbl.style.fontWeight = '600';
+            lbl.innerHTML = _highlightMatchHtml(opt.label, q);
+
+            const prev = document.createElement('span');
+            prev.style.fontSize = '0.7rem';
+            prev.style.color = '#94a3b8';
+            prev.style.whiteSpace = 'nowrap';
+            prev.style.overflow = 'hidden';
+            prev.style.textOverflow = 'ellipsis';
+            prev.textContent = opt.template.replace(/\n+/g, ' ');
+
+            textCol.appendChild(lbl);
+            textCol.appendChild(prev);
+            row.appendChild(textCol);
+
+            row.addEventListener('mousedown', (ev) => {
+                ev.preventDefault();
+                _insertWeeklySnippetText(opt.template);
+                input.value = '';
+                closeMenu();
+            });
+            menu.appendChild(row);
+        });
+
+        const exactSaved = combinedOpts.some(o => o.template.toLowerCase() === q);
+        if (rawTyped.length >= 6 && !exactSaved) {
+            const saveFooter = document.createElement('button');
+            saveFooter.type = 'button';
+            saveFooter.className = 'smart-combo-save-footer';
+            saveFooter.textContent = '+ Insert & save typed text as reusable snippet';
+            saveFooter.addEventListener('mousedown', (ev) => {
+                ev.preventDefault();
+                _saveCustomSectionSnippet(rawTyped);
+                input.value = '';
+                closeMenu();
+            });
+            menu.appendChild(saveFooter);
+        }
+    }
+
+    function openMenu() {
+        closeAllSmartCombos(menu);
+        renderList();
+        menu.classList.add('is-open');
+        toggleBtn.classList.add('is-open');
+    }
+
+    input.addEventListener('focus', openMenu);
+    input.addEventListener('click', openMenu);
+    input.addEventListener('input', () => {
+        activeIdx = -1;
+        openMenu();
+    });
+    toggleBtn.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        if (menu.classList.contains('is-open')) {
+            closeMenu();
+        } else {
+            openMenu();
+            input.focus();
+        }
+    });
+    input.addEventListener('keydown', (ev) => {
+        const isOpen = menu.classList.contains('is-open');
+        if (ev.key === 'ArrowDown') {
+            ev.preventDefault();
+            if (!isOpen) openMenu();
+            if (filtered.length > 0) {
+                activeIdx = (activeIdx + 1) % filtered.length;
+                renderList();
+            }
+        } else if (ev.key === 'ArrowUp') {
+            ev.preventDefault();
+            if (!isOpen) openMenu();
+            if (filtered.length > 0) {
+                activeIdx = activeIdx <= 0 ? filtered.length - 1 : activeIdx - 1;
+                renderList();
+            }
+        } else if (ev.key === 'Enter') {
+            ev.preventDefault();
+            if (isOpen && activeIdx >= 0 && filtered[activeIdx]) {
+                _insertWeeklySnippetText(filtered[activeIdx].template);
+                input.value = '';
+                closeMenu();
+            } else if (input.value.trim()) {
+                _insertWeeklySnippetText(input.value.trim());
+                input.value = '';
+                closeMenu();
+            }
+        } else if (ev.key === 'Escape') {
+            if (isOpen) {
+                ev.preventDefault();
+                closeMenu();
+            }
+        }
+    });
+}
+
 function attachStaticStudioComboboxes() {
     const staticFields = [
         'from_name',
@@ -5911,6 +6415,20 @@ async function loadFieldSuggestions(docType) {
         if (!resp.ok) return;
         const data = await resp.json();
         if (data.suggestions) fieldSuggestionsCache = data.suggestions;
+        if ((!Array.isArray(fieldSuggestionsCache.report_category) || fieldSuggestionsCache.report_category.length === 0) && SARVATRA_PRESETS && Array.isArray(SARVATRA_PRESETS.weekly_categories)) {
+            fieldSuggestionsCache.report_category = SARVATRA_PRESETS.weekly_categories.map((val, idx) => ({
+                id: `preset_rc_${idx}`,
+                category: 'report_category',
+                value: val,
+                is_default: true,
+                is_global: false,
+                is_pinned: false,
+                use_count: 0
+            }));
+        }
+        if (Array.isArray(data.groups) && data.groups.length > 0) {
+            suggestionGroupsMeta = data.groups;
+        }
         if (Array.isArray(data.categories) && data.categories.length > 0) {
             suggestionCategoriesMeta = data.categories;
         }
@@ -5923,19 +6441,108 @@ async function loadFieldSuggestions(docType) {
     }
 }
 
+function _getCategoryCount(catKey) {
+    const arr = fieldSuggestionsCache[catKey];
+    return Array.isArray(arr) ? arr.length : 0;
+}
+
+function _getGroupCount(groupKey) {
+    let total = 0;
+    suggestionCategoriesMeta.forEach(cat => {
+        if ((cat.group || 'routing') === groupKey) {
+            total += _getCategoryCount(cat.key);
+        }
+    });
+    return total;
+}
+
+function selectSuggestionGroup(groupKey) {
+    _activeSuggGroup = groupKey;
+    const catSel = document.getElementById('suggCategorySelect');
+    const inGroup = suggestionCategoriesMeta.filter(c => (c.group || 'routing') === groupKey);
+    if (catSel && inGroup.length > 0 && !inGroup.some(c => c.key === catSel.value)) {
+        catSel.value = inGroup[0].key;
+    }
+    _populateSuggestionCategorySelect();
+    renderSuggestionManagerList();
+}
+
+function selectSuggestionCategory(catKey) {
+    const catSel = document.getElementById('suggCategorySelect');
+    if (catSel) catSel.value = catKey;
+    const found = suggestionCategoriesMeta.find(c => c.key === catKey);
+    if (found && found.group) _activeSuggGroup = found.group;
+    _populateSuggestionCategorySelect();
+    renderSuggestionManagerList();
+}
+
+function setSuggestionScopeFilter(scope) {
+    _activeSuggScope = scope || 'all';
+    document.querySelectorAll('#suggScopePills .sugg-scope-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-scope') === _activeSuggScope);
+    });
+    renderSuggestionManagerList();
+}
+
 function _populateSuggestionCategorySelect() {
     const sel = document.getElementById('suggCategorySelect');
+    const rail = document.getElementById('suggCategoryRail');
+    const activeGroupLabel = document.getElementById('suggActiveGroupLabel');
+    const activeCatLabel = document.getElementById('suggActiveCatLabel');
     if (!sel) return;
-    const prev = sel.value;
-    sel.innerHTML = '';
-    suggestionCategoriesMeta.forEach(cat => {
-        const opt = document.createElement('option');
-        opt.value = cat.key;
-        opt.textContent = cat.label;
-        sel.appendChild(opt);
-    });
-    if (prev && suggestionCategoriesMeta.some(c => c.key === prev)) {
-        sel.value = prev;
+
+    let currentCat = sel.value;
+    if (!currentCat || !suggestionCategoriesMeta.some(c => c.key === currentCat)) {
+        currentCat = suggestionCategoriesMeta[0] ? suggestionCategoriesMeta[0].key : 'recipient';
+        sel.value = currentCat;
+    }
+    const currentObj = suggestionCategoriesMeta.find(c => c.key === currentCat);
+    if (currentObj && currentObj.group) {
+        _activeSuggGroup = currentObj.group;
+    }
+    const grpObj = suggestionGroupsMeta.find(g => g.key === _activeSuggGroup);
+    if (activeGroupLabel && grpObj) {
+        activeGroupLabel.textContent = grpObj.label;
+    }
+    if (activeCatLabel && currentObj) {
+        activeCatLabel.textContent = currentObj.label;
+    }
+
+    if (rail) {
+        rail.innerHTML = '';
+        suggestionGroupsMeta.forEach(grp => {
+            const grpCats = suggestionCategoriesMeta.filter(c => (c.group || 'routing') === grp.key);
+            if (grpCats.length === 0) return;
+
+            const section = document.createElement('div');
+            section.className = 'sugg-rail-section';
+
+            const heading = document.createElement('div');
+            heading.className = 'sugg-rail-heading';
+            heading.textContent = grp.label;
+            section.appendChild(heading);
+
+            grpCats.forEach(cat => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'sugg-rail-item' + (cat.key === currentCat ? ' active' : '');
+
+                const labelSpan = document.createElement('span');
+                labelSpan.className = 'sugg-rail-label';
+                labelSpan.textContent = cat.label;
+
+                const cntSpan = document.createElement('span');
+                cntSpan.className = 'sugg-rail-count';
+                cntSpan.textContent = String(_getCategoryCount(cat.key));
+
+                btn.appendChild(labelSpan);
+                btn.appendChild(cntSpan);
+                btn.onclick = () => selectSuggestionCategory(cat.key);
+                section.appendChild(btn);
+            });
+
+            rail.appendChild(section);
+        });
     }
 }
 
@@ -5979,9 +6586,15 @@ function renderSuggestionManagerList() {
     const category = catSel.value || (suggestionCategoriesMeta[0] ? suggestionCategoriesMeta[0].key : 'recipient');
     const query = searchEl ? searchEl.value.trim().toLowerCase() : '';
     const rawItems = Array.isArray(fieldSuggestionsCache[category]) ? fieldSuggestionsCache[category] : [];
-    const items = query
-        ? rawItems.filter(it => String(it.value || '').toLowerCase().indexOf(query) !== -1)
-        : rawItems;
+    const items = rawItems.filter(it => {
+        if (query && String(it.value || '').toLowerCase().indexOf(query) === -1) {
+            return false;
+        }
+        if (_activeSuggScope === 'personal' && it.is_global) return false;
+        if (_activeSuggScope === 'shared' && !it.is_global) return false;
+        if (_activeSuggScope === 'pinned' && !it.is_pinned) return false;
+        return true;
+    });
 
     listEl.innerHTML = '';
     if (items.length === 0) {
@@ -6030,15 +6643,13 @@ function renderSuggestionManagerList() {
         const meta = document.createElement('div');
         meta.className = 'sugg-mgr-meta';
         if (item.is_global) {
-            meta.innerHTML += '<span class="smart-combo-badge smart-combo-badge--global">CME Shared Default</span>';
-        } else if (item.is_default) {
-            meta.innerHTML += '<span class="smart-combo-badge">Profile Default</span>';
+            meta.innerHTML += '<span class="smart-combo-badge smart-combo-badge--global">Shared</span>';
         }
         if (item.is_pinned) {
             meta.innerHTML += '<span class="smart-combo-badge smart-combo-badge--pin">Pinned</span>';
         }
         const usesSpan = document.createElement('span');
-        usesSpan.textContent = `Used ${item.use_count || 0} time${item.use_count === 1 ? '' : 's'}`;
+        usesSpan.textContent = `${item.use_count || 0}×`;
         meta.appendChild(usesSpan);
         info.appendChild(meta);
 
@@ -6227,8 +6838,45 @@ async function deleteFieldSuggestion(id, silent) {
     }
 }
 
+async function handleClearLearnedSuggestions() {
+    const catSel = document.getElementById('suggCategorySelect');
+    const activeCat = catSel ? catSel.value : '';
+    const catLabel = (suggestionCategoriesMeta.find(c => c.key === activeCat) || {}).label || 'all personal dropdowns';
+    const confirmed = await showConfirmModal(
+        `Remove all non-default personal learned entries in "${catLabel}"? Built-in Shared CME Defaults will stay untouched.`,
+        { title: 'Clear Learned Dropdown Entries', okLabel: 'Clear Learned', danger: true }
+    );
+    if (!confirmed) return;
+
+    try {
+        const resp = await fetch('/api/field-suggestions/clear/', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': getCsrfToken()
+            },
+            body: JSON.stringify({ category: activeCat })
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.status !== 'ok') {
+            _setSuggestionFeedback(data.error || 'Could not clear learned entries.', true);
+            return;
+        }
+        const count = Number(data.deleted || 0);
+        _setSuggestionFeedback(count > 0 ? `Cleared ${count} personal learned entry(s).` : 'No personal learned entries to clear in this category.', false);
+        showToast(count > 0 ? `Cleared ${count} learned entry(s)` : 'Already clean', count > 0 ? 'success' : 'info');
+        await loadFieldSuggestions(currentDocType || '');
+    } catch (err) {
+        _setSuggestionFeedback('Clear failed: ' + err.message, true);
+    }
+}
+
 window.loadFieldSuggestions = loadFieldSuggestions;
+window.handleClearLearnedSuggestions = handleClearLearnedSuggestions;
 window.switchProfileModalTab = switchProfileModalTab;
+window.selectSuggestionGroup = selectSuggestionGroup;
+window.selectSuggestionCategory = selectSuggestionCategory;
+window.setSuggestionScopeFilter = setSuggestionScopeFilter;
 window.renderSuggestionManagerList = renderSuggestionManagerList;
 window.handleAddFieldSuggestion = handleAddFieldSuggestion;
 window.startEditFieldSuggestion = startEditFieldSuggestion;
@@ -6353,3 +7001,334 @@ function initStudioSidebarLayout() {
 window.toggleStudioFormSidebar = toggleStudioFormSidebar;
 window.resetStudioFormSidebarWidth = resetStudioFormSidebarWidth;
 window.autoResizeStudioPromptBar = autoResizeStudioPromptBar;
+
+/* =========================================================================
+   CARRY FORWARD PREVIOUS REPORTS, CLONE DRAFT & OPEN IN NEW TAB
+   ========================================================================= */
+
+function _parseCarryParagraphs(rawText) {
+    const lines = String(rawText || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const items = [];
+    lines.forEach(line => {
+        const lower = line.toLowerCase();
+        const isIntro = /^\d+\.\s*weekly\s+update\s+of\b/.test(lower) && lower.indexOf('succeeding para') !== -1;
+        const isClosing = /^\d+\.\s*(?:for\s+your\s+(?:info|necessary\s+action)|submitted\s+for\s+perusal)/.test(lower);
+        items.push({
+            text: line,
+            isBoilerplate: isIntro || isClosing,
+            checked: !(isIntro || isClosing)
+        });
+    });
+    return items;
+}
+
+function _renderCarryItemsList(doc) {
+    const listEl = document.getElementById('carryItemsList');
+    const syncWrap = document.getElementById('carrySyncPeriodWrap');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+
+    if (syncWrap) {
+        const hasToDate = Boolean(doc && doc.fields && doc.fields.to_date);
+        syncWrap.style.display = (currentDocType === 'weekly_report' && hasToDate) ? 'inline-flex' : 'none';
+    }
+
+    const rawText = (doc && (doc.generated_content || (doc.fields && (doc.fields.key_points || doc.fields.agenda_items)))) || '';
+    const parsed = _parseCarryParagraphs(rawText);
+    if (parsed.length === 0) {
+        const empty = document.createElement('div');
+        empty.style.fontSize = '0.73rem';
+        empty.style.color = '#94a3b8';
+        empty.style.padding = '4px';
+        empty.textContent = 'No body paragraphs found in this saved draft. Click Clone to copy its fields.';
+        listEl.appendChild(empty);
+        return;
+    }
+
+    parsed.forEach((item, idx) => {
+        const row = document.createElement('label');
+        row.className = 'studio-carry-item-row';
+
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.className = 'carry-item-chk';
+        chk.checked = item.checked;
+        chk.setAttribute('data-idx', String(idx));
+
+        const span = document.createElement('span');
+        span.textContent = item.text + (item.isBoilerplate ? ' (auto-generated)' : '');
+        if (item.isBoilerplate) span.style.opacity = '0.65';
+
+        row.appendChild(chk);
+        row.appendChild(span);
+        listEl.appendChild(row);
+    });
+}
+
+async function loadCarryForwardDocuments(docType, preserveDoc) {
+    const box = document.getElementById('studioCarryBox');
+    const sel = document.getElementById('carryPrevDocSelect');
+    const countEl = document.getElementById('studioCarryCount');
+    const drawer = document.getElementById('carryItemsDrawer');
+    const content = document.getElementById('studioCarryContent');
+    const icon = document.getElementById('carryAccordionIcon');
+    if (!box || !sel) return;
+
+    if (drawer) drawer.style.display = 'none';
+    if (content) content.style.display = 'none';
+    if (icon) icon.textContent = '▼';
+    if (preserveDoc) {
+        box.style.display = 'none';
+        return;
+    }
+
+    try {
+        const qs = docType ? `?doc_type=${encodeURIComponent(docType)}&include_content=1` : '?include_content=1';
+        const resp = await fetch(`/api/documents/${qs}`, { cache: 'no-store' });
+        if (!resp.ok) {
+            box.style.display = 'none';
+            return;
+        }
+        const data = await resp.json();
+        const docs = Array.isArray(data.documents)
+            ? data.documents.filter(d => !d.is_locked)
+            : [];
+
+        _carryDocsList = docs;
+        _carryDocsMap = {};
+        sel.innerHTML = '';
+
+        if (docs.length === 0) {
+            box.style.display = 'none';
+            return;
+        }
+
+        if (docType === 'weekly_report' && docs[0] && docs[0].fields && docs[0].fields.to_date && !window._lastWeeklyToDate) {
+            window._lastWeeklyToDate = docs[0].fields.to_date;
+        }
+
+        docs.forEach(doc => {
+            _carryDocsMap[doc.id] = doc;
+            const opt = document.createElement('option');
+            opt.value = doc.id;
+            const dateTag = doc.created_date || doc.created_at || '';
+            const periodTag = (doc.fields && doc.fields.from_date && doc.fields.to_date)
+                ? ` (${doc.fields.from_date} - ${doc.fields.to_date})`
+                : '';
+            opt.textContent = `${dateTag} • ${doc.title}${periodTag}`;
+            sel.appendChild(opt);
+        });
+
+        if (countEl) countEl.textContent = `(${docs.length} saved)`;
+        box.style.display = 'block';
+    } catch (err) {
+        console.warn('Could not load previous documents for carry forward:', err);
+        box.style.display = 'none';
+    }
+}
+
+function onCarryPrevDocChanged() {
+    const sel = document.getElementById('carryPrevDocSelect');
+    const drawer = document.getElementById('carryItemsDrawer');
+    if (!sel) return;
+    const doc = _carryDocsMap[sel.value];
+    if (drawer && drawer.style.display !== 'none' && doc) {
+        _renderCarryItemsList(doc);
+    }
+}
+
+function toggleStudioCarryAccordion(forceOpen) {
+    const content = document.getElementById('studioCarryContent');
+    const icon = document.getElementById('carryAccordionIcon');
+    if (!content) return;
+    const shouldOpen = typeof forceOpen === 'boolean'
+        ? forceOpen
+        : (content.style.display === 'none' || !content.style.display);
+    content.style.display = shouldOpen ? 'block' : 'none';
+    if (icon) icon.textContent = shouldOpen ? '▲' : '▼';
+}
+
+function toggleCarryItemsDrawer(forceOpen) {
+    const drawer = document.getElementById('carryItemsDrawer');
+    const sel = document.getElementById('carryPrevDocSelect');
+    if (!drawer || !sel) return;
+    const shouldOpen = typeof forceOpen === 'boolean'
+        ? forceOpen
+        : (drawer.style.display === 'none' || !drawer.style.display);
+    if (shouldOpen) {
+        const doc = _carryDocsMap[sel.value];
+        if (!doc) return;
+        _renderCarryItemsList(doc);
+        drawer.style.display = 'block';
+    } else {
+        drawer.style.display = 'none';
+    }
+}
+
+function _applyDocAsNewDraft(doc, selectedLines, syncWeeklyPeriod) {
+    if (!doc) return;
+    const fields = doc.fields || {};
+    const skipOnClone = {
+        reference_number: true,
+        date: true,
+        from_date: true,
+        to_date: true,
+        reporting_period: true
+    };
+
+    if (fields.letterhead_preset) {
+        const lhEl = document.getElementById('doc_field_letterhead_preset');
+        if (lhEl) lhEl.value = fields.letterhead_preset;
+    }
+    if (fields.classification && typeof setClassification === 'function') {
+        setClassification(fields.classification);
+    }
+
+    for (const [key, val] of Object.entries(fields)) {
+        if (!val || skipOnClone[key]) continue;
+        const el = document.getElementById(`doc_field_${key}`);
+        if (el) {
+            el.value = val;
+            if (el.tagName && el.tagName.toLowerCase() === 'textarea') {
+                autoExpandTextarea(el);
+            }
+        }
+    }
+
+    const bodyKey = currentDocType === 'meeting_minutes' ? 'agenda_items' : 'key_points';
+    const previewBody = Array.isArray(selectedLines)
+        ? selectedLines.join('\n')
+        : (doc.generated_content || fields[bodyKey] || '');
+
+    const bodyEl = document.getElementById(`doc_field_${bodyKey}`);
+    if (bodyEl) {
+        bodyEl.value = previewBody;
+        autoExpandTextarea(bodyEl);
+    }
+
+    if (currentDocType === 'weekly_report' && syncWeeklyPeriod && fields.to_date) {
+        window._lastWeeklyToDate = fields.to_date;
+        const periodSel = document.getElementById('doc_field_reporting_period');
+        const fromEl = document.getElementById('doc_field_from_date');
+        const toEl = document.getElementById('doc_field_to_date');
+        if (periodSel) periodSel.value = 'Since Last Report';
+        const computed = computeWeeklyDates('Since Last Report');
+        if (computed) {
+            if (fromEl) fromEl.value = computed.fromDate;
+            if (toEl) toEl.value = computed.toDate;
+        }
+    }
+
+    currentGeneratedDocId = null;
+    currentGeneratedDocContent = '';
+    const saveStatus = document.getElementById('paperSaveStatus');
+    if (saveStatus) {
+        saveStatus.textContent = Array.isArray(selectedLines) ? 'Carried forward (draft)' : 'Cloned into draft';
+        saveStatus.classList.remove('dirty');
+    }
+    const sizeBadge = document.getElementById('downloadFileSizeBadge');
+    if (sizeBadge) sizeBadge.textContent = 'Draft';
+
+    const container = document.getElementById('docPreviewContainer');
+    if (container) {
+        const dummyDoc = {
+            doc_type: currentDocType,
+            title: (DOC_DEFINITIONS[currentDocType] && DOC_DEFINITIONS[currentDocType].title) || 'Military Document',
+            generated_content: previewBody
+        };
+        container.innerHTML = renderDocumentPaperPreview(dummyDoc, collectCurrentFormFields());
+        setupLivePreviewSync();
+    }
+}
+
+function applyCarryForwardSelected(cloneAll) {
+    const sel = document.getElementById('carryPrevDocSelect');
+    if (!sel) return;
+    const doc = _carryDocsMap[sel.value];
+    if (!doc) return;
+
+    const syncChk = document.getElementById('carrySyncPeriodChk');
+    const syncPeriod = Boolean(!syncChk || syncChk.checked);
+
+    if (cloneAll) {
+        _applyDocAsNewDraft(doc, null, currentDocType === 'weekly_report');
+        toggleCarryItemsDrawer(false);
+        toggleStudioCarryAccordion(false);
+        showToast('Cloned fields & updates into new draft', 'success');
+        return;
+    }
+
+    const rawText = doc.generated_content || (doc.fields && (doc.fields.key_points || doc.fields.agenda_items)) || '';
+    const parsed = _parseCarryParagraphs(rawText);
+    const chks = document.querySelectorAll('#carryItemsList .carry-item-chk');
+    const picked = [];
+    chks.forEach(chk => {
+        if (chk.checked) {
+            const idx = parseInt(chk.getAttribute('data-idx'), 10);
+            if (!isNaN(idx) && parsed[idx]) {
+                picked.push(parsed[idx].text);
+            }
+        }
+    });
+
+    if (picked.length === 0) {
+        showToast('Select at least one item to carry forward', 'info');
+        return;
+    }
+
+    _applyDocAsNewDraft(doc, picked, syncPeriod);
+    toggleCarryItemsDrawer(false);
+    toggleStudioCarryAccordion(false);
+    showToast(`Carried forward ${picked.length} item(s)`, 'success');
+}
+
+function openSelectedCarryDocInTab() {
+    const sel = document.getElementById('carryPrevDocSelect');
+    if (!sel || !sel.value) return;
+    window.open(`/documents/${sel.value}/view/`, '_blank', 'noopener');
+}
+
+function openActiveDocInNewTab() {
+    if (!currentGeneratedDocId) {
+        showToast('Generate or open a saved document first to open in a new tab', 'info');
+        return;
+    }
+    window.open(`/documents/${currentGeneratedDocId}/view/`, '_blank', 'noopener');
+}
+
+async function cloneDocumentFromId(event, docId) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    if (!docId) return;
+    try {
+        const resp = await fetch(`/api/documents/${docId}/detail/`, { cache: 'no-store' });
+        if (!resp.ok) {
+            showToast('Could not load document to clone', 'error');
+            return;
+        }
+        const data = await resp.json();
+        if (data.status === 'locked') {
+            showToast('Unlock the document first before cloning it', 'info');
+            return;
+        }
+        const doc = data.document;
+        if (!doc) return;
+        await startDocumentCreation(doc.doc_type || 'formal_letter', '');
+        _applyDocAsNewDraft(doc, null, doc.doc_type === 'weekly_report');
+        showToast(`Cloned "${doc.title}" as a new draft`, 'success');
+    } catch (err) {
+        console.error('Clone document failed:', err);
+        showToast('Error cloning document', 'error');
+    }
+}
+
+window.loadCarryForwardDocuments = loadCarryForwardDocuments;
+window.toggleStudioCarryAccordion = toggleStudioCarryAccordion;
+window.onCarryPrevDocChanged = onCarryPrevDocChanged;
+window.toggleCarryItemsDrawer = toggleCarryItemsDrawer;
+window.applyCarryForwardSelected = applyCarryForwardSelected;
+window.openSelectedCarryDocInTab = openSelectedCarryDocInTab;
+window.openActiveDocInNewTab = openActiveDocInNewTab;
+window.cloneDocumentFromId = cloneDocumentFromId;

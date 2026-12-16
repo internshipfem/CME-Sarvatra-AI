@@ -84,12 +84,22 @@
             <!-- Generated Documents Tab Panel in Sidebar -->
             <div class="sidebar-tab-panel documents-nav" id="documentsNav" data-tab-panel="documents" role="tabpanel" aria-labelledby="tabBtnDocs">
                 <div class="nav-section-title">All Documents</div>
+                <div class="sidebar-doc-filters">
+                    <input type="text" id="sidebarDocSearch" class="sidebar-doc-search" placeholder="Search documents..." oninput="filterSidebarDocuments()" />
+                    <div class="sidebar-doc-type-pills" id="sidebarDocTypePills">
+                        <button type="button" class="sidebar-doc-filter-btn active" data-doc-filter="all" onclick="setSidebarDocTypeFilter('all')">All</button>
+                        <button type="button" class="sidebar-doc-filter-btn" data-doc-filter="weekly_report" onclick="setSidebarDocTypeFilter('weekly_report')">Weekly</button>
+                        <button type="button" class="sidebar-doc-filter-btn" data-doc-filter="letters" onclick="setSidebarDocTypeFilter('letters')">Letters</button>
+                        <button type="button" class="sidebar-doc-filter-btn" data-doc-filter="other" onclick="setSidebarDocTypeFilter('other')">Other</button>
+                    </div>
+                </div>
                 <div class="generated-docs-list" id="sidebarDocList">
                     {% for doc in recent_documents %}
                         <div class="doc-sidebar-item {% if doc.is_locked %}is-locked{% endif %}"
                              id="doc-item-{{ doc.id }}"
                              data-locked="{% if doc.is_locked %}true{% else %}false{% endif %}"
                              data-doc-id="{{ doc.id }}"
+                             data-doc-type="{{ doc.document_type }}"
                              onclick="handleDocItemClick(event, '{{ doc.id }}', {{ doc.is_locked|yesno:'true,false' }})"
                              title="{% if doc.is_locked %}🔒 Locked Document: {{ doc.title }}{% else %}Click to preview {{ doc.title }}{% endif %}">
                             <span class="doc-item-icon">
@@ -112,6 +122,19 @@
                                 <span class="doc-item-meta">{{ doc.format_size }} • v{{ doc.version }}{% if doc.is_locked %} • Locked{% endif %}</span>
                             </div>
                             <div class="doc-item-actions">
+                                <a href="/documents/{{ doc.id }}/view/" target="_blank" rel="noopener" class="btn-icon-sm" title="Open in new tab to view / compare" onclick="event.stopPropagation();">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                                        <polyline points="15 3 21 3 21 9"></polyline>
+                                        <line x1="10" y1="14" x2="21" y2="3"></line>
+                                    </svg>
+                                </a>
+                                <button type="button" class="btn-icon-sm" title="Clone into a new draft" onclick="cloneDocumentFromId(event, '{{ doc.id }}')">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                                    </svg>
+                                </button>
                                 <button type="button" class="btn-icon-sm delete delete-doc-btn" data-id="{{ doc.id }}" title="Delete document" onclick="startInlineDocDelete(event, '{{ doc.id }}')">
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                         <polyline points="3 6 5 6 21 6"></polyline>
@@ -351,6 +374,21 @@
                                     </div>
                                     <span class="doc-card-action">Draft →</span>
                                 </div>
+
+                                <div class="doc-type-card" onclick="startDocumentCreation('leave_application')">
+                                    <div class="doc-card-icon">
+                                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                                            <circle cx="8.5" cy="7" r="4"></circle>
+                                            <polyline points="17 11 19 13 23 9"></polyline>
+                                        </svg>
+                                    </div>
+                                    <div class="doc-card-content">
+                                        <div class="doc-card-title">Leave Application</div>
+                                        <div class="doc-card-desc">Casual, annual &amp; station leave requests with handover</div>
+                                    </div>
+                                    <span class="doc-card-action">Draft →</span>
+                                </div>
                             </div>
                         </div>
 
@@ -559,16 +597,26 @@
                 </div>
             </div>
 
-            <!-- Document Archetype Pills Bar -->
-            <div class="doc-type-selector-pills">
-                <button type="button" class="pill-btn active" data-type="formal_letter" onclick="switchModalDocType('formal_letter')">Formal Letter</button>
-                <button type="button" class="pill-btn" data-type="office_memo" onclick="switchModalDocType('office_memo')">Office Memo</button>
-                <button type="button" class="pill-btn" data-type="meeting_minutes" onclick="switchModalDocType('meeting_minutes')">Minutes (MoM)</button>
-                <button type="button" class="pill-btn" data-type="office_note" onclick="switchModalDocType('office_note')">Note Sheet</button>
-                <button type="button" class="pill-btn" data-type="office_order" onclick="switchModalDocType('office_order')">Office Order</button>
-                <button type="button" class="pill-btn" data-type="technical_report" onclick="switchModalDocType('technical_report')">Technical Report</button>
-                <button type="button" class="pill-btn" data-type="leave_application" onclick="switchModalDocType('leave_application')">Leave Application</button>
-                <button type="button" class="pill-btn" data-type="weekly_report" onclick="switchModalDocType('weekly_report')">Weekly Report</button>
+            <!-- Document Archetype Switcher Dropdown -->
+            <div class="studio-archetype-switcher">
+                <label class="studio-switcher-label" for="studioDocTypeSelect">Document Type</label>
+                <div class="studio-class-dropdown-wrap">
+                    <select id="studioDocTypeSelect" class="studio-archetype-select" onchange="switchModalDocType(this.value)" title="Switch document archetype">
+                        <option value="formal_letter" data-type="formal_letter">Formal Letter</option>
+                        <option value="office_memo" data-type="office_memo">Office Memo</option>
+                        <option value="meeting_minutes" data-type="meeting_minutes">Minutes (MoM)</option>
+                        <option value="office_note" data-type="office_note">Office Note Sheet</option>
+                        <option value="office_order" data-type="office_order">Office Order</option>
+                        <option value="technical_report" data-type="technical_report">Technical Report</option>
+                        <option value="leave_application" data-type="leave_application">Leave Application</option>
+                        <option value="weekly_report" data-type="weekly_report">Weekly Report</option>
+                    </select>
+                    <div class="class-dropdown-icon">
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </div>
+                </div>
             </div>
 
             <div style="display: flex; align-items: center; gap: 8px;">
@@ -607,6 +655,7 @@
                             </button>
                         </div>
 
+                        <div class="studio-section-kicker">1. Document Metadata</div>
                         <!-- Top Metadata Row: Ref No, Date, Classification -->
                         <div class="studio-meta-grid">
                             <div class="studio-meta-field">
@@ -635,28 +684,19 @@
                                 </div>
                             </div>
                             <div class="studio-meta-field studio-meta-field-class">
-                                <label class="studio-meta-label">CLASSIFICATION</label>
-                                <div class="classification-combo-wrap">
-                                    <button type="button" id="btnToggleClass" class="studio-class-btn class-none" onclick="cycleClassification()" title="Click to cycle next classification">
-                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                                            <circle cx="12" cy="12" r="10"></circle>
-                                            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+                                <label class="studio-meta-label" for="selectClassification">CLASSIFICATION</label>
+                                <div class="studio-class-dropdown-wrap" style="width: 100%;">
+                                    <select id="selectClassification" class="studio-class-select class-none" style="width: 100%;" onchange="setClassification(this.value)" title="Select security classification">
+                                        <option value="NONE" selected>None (Unmarked)</option>
+                                        <option value="CONFIDENTIAL">Confidential</option>
+                                        <option value="RESTRICTED">Restricted</option>
+                                        <option value="SECRET">Secret</option>
+                                        <option value="UNCLASSIFIED">Unclassified</option>
+                                    </select>
+                                    <div class="class-dropdown-icon">
+                                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                            <polyline points="6 9 12 15 18 9"></polyline>
                                         </svg>
-                                        <span id="currentClassText" class="class-title-text">NONE</span>
-                                    </button>
-                                    <div class="studio-class-dropdown-wrap">
-                                        <select id="selectClassification" class="studio-class-select" onchange="setClassification(this.value)" title="Directly select classification">
-                                            <option value="NONE" selected>None (Nothing)</option>
-                                            <option value="CONFIDENTIAL">Confidential</option>
-                                            <option value="RESTRICTED">Restricted</option>
-                                            <option value="SECRET">Secret</option>
-                                            <option value="UNCLASSIFIED">Unclassified</option>
-                                        </select>
-                                        <div class="class-dropdown-icon">
-                                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                                                <polyline points="6 9 12 15 18 9"></polyline>
-                                            </svg>
-                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -664,10 +704,50 @@
 
                         <!-- Dynamic Fields Form -->
                         <form id="docGeneratorForm" onsubmit="event.preventDefault(); submitGenerateDocument();" autocomplete="off" data-lpignore="true" novalidate>
+                            <!-- Collapsible Carry Forward / Previous Drafts Accordion -->
+                            <div id="studioCarryBox" class="studio-ext-box studio-carry-box" style="display: none;">
+                                <button type="button" class="studio-ext-btn" id="btnToggleCarryBox" onclick="toggleStudioCarryAccordion()">
+                                    <span class="ext-label">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                                        </svg>
+                                        <span>Carry Forward Previous Draft</span>
+                                        <span id="studioCarryCount" class="studio-carry-count"></span>
+                                    </span>
+                                    <span id="carryAccordionIcon" class="ext-toggle-arrow">&#9660;</span>
+                                </button>
+                                <div id="studioCarryContent" class="studio-ext-content" style="display: none;">
+                                    <div class="studio-carry-controls">
+                                        <select id="carryPrevDocSelect" class="studio-carry-select" onchange="onCarryPrevDocChanged()" title="Choose any previous report or document"></select>
+                                        <div class="studio-carry-btns">
+                                            <button type="button" id="btnCarrySelectItems" class="studio-carry-btn" onclick="toggleCarryItemsDrawer()" title="Pick specific paragraphs/items to carry forward">Items</button>
+                                            <button type="button" id="btnCarryCloneAll" class="studio-carry-btn studio-carry-btn--primary" onclick="applyCarryForwardSelected(true)" title="Copy all fields and updates from this previous draft">Clone</button>
+                                            <button type="button" id="btnCarryOpenTab" class="studio-carry-btn" onclick="openSelectedCarryDocInTab()" title="Open selected previous document in a new tab to compare">Tab &#8599;</button>
+                                        </div>
+                                    </div>
+                                    <div id="carryItemsDrawer" class="studio-carry-drawer" style="display: none;">
+                                        <div id="carryItemsList" class="studio-carry-items-list"></div>
+                                        <div class="studio-carry-drawer-footer">
+                                            <label id="carrySyncPeriodWrap" class="sugg-flag-check" style="font-size: 0.72rem;">
+                                                <input type="checkbox" id="carrySyncPeriodChk" checked />
+                                                <span>Set period since that report</span>
+                                            </label>
+                                            <div style="display: flex; gap: 6px; margin-left: auto;">
+                                                <button type="button" class="studio-carry-btn" onclick="toggleCarryItemsDrawer(false)">Cancel</button>
+                                                <button type="button" class="studio-carry-btn studio-carry-btn--primary" onclick="applyCarryForwardSelected(false)">Apply Checked</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="studio-section-kicker" style="margin-top: 2px;">2. Content &amp; Directives</div>
                             <div id="dynamicFormFields" class="dynamic-fields-container">
                                 <!-- Fields dynamically injected based on document archetype -->
                             </div>
 
+                            <div class="studio-section-kicker" style="margin-top: 6px;">3. Routing, Header &amp; Signatory</div>
                             <!-- Collapsible Distribution, CC & Enclosures -->
                             <div class="studio-ext-box">
                                 <button type="button" class="studio-ext-btn" id="btnToggleExt" onclick="toggleOptionalFields()">
@@ -685,33 +765,28 @@
                                 </div>
                             </div>
 
-                            <!-- Station Letterhead / Formation Preset Selector -->
-                            <div class="form-group" style="margin-top: 10px; margin-bottom: 8px;">
-                                <label class="form-label" style="font-size: 0.72rem; color: #94a3b8; text-transform: uppercase; display: flex; align-items: center; justify-content: space-between;">
-                                    <span>Station Letterhead / Formation</span>
-                                    <span style="font-size: 0.65rem; color: #38bdf8;">Dynamic</span>
-                                </label>
-                                <select id="doc_field_letterhead_preset" class="form-control" style="background:#0f172a; border-color:#334155; color:#f8fafc;" onchange="onLetterheadPresetChanged(this.value)">
-                                    {% for key, item in presets.letterheads.items %}
-                                        <option value="{{ key }}" {% if key == default_letterhead %}selected{% endif %}>{{ item.label }}</option>
-                                    {% endfor %}
-                                    <option value="custom">Custom Formation / Unit...</option>
-                                </select>
-                            </div>
-
-                            <!-- Collapsible Signatory & Authority Section -->
-                            <div class="studio-ext-box" style="margin-top: 10px;">
+                            <!-- Collapsible Letterhead, Signatory & Authority Section -->
+                            <div class="studio-ext-box" style="margin-top: 6px;">
                                 <button type="button" class="studio-ext-btn" id="btnToggleSignatory" onclick="toggleSignatoryFields()">
                                     <span class="ext-label">
                                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
                                             <polyline points="9 12 11 14 15 10"/>
                                         </svg>
-                                        <span>Signatory &amp; Digital Certificate</span>
+                                        <span>Letterhead, Signatory &amp; Certificate</span>
                                     </span>
                                     <span id="signatoryToggleIcon" class="ext-toggle-arrow">▼</span>
                                 </button>
                                 <div id="dynamicSignatoryFields" class="studio-ext-content" style="display: none;">
+                                    <div class="form-group" style="margin-bottom: 8px;">
+                                        <label class="form-label" style="font-size: 0.72rem; color: #94a3b8; text-transform: uppercase;">Station Letterhead / Formation</label>
+                                        <select id="doc_field_letterhead_preset" class="form-control" style="background:#0f172a; border-color:#334155; color:#f8fafc;" onchange="onLetterheadPresetChanged(this.value)">
+                                            {% for key, item in presets.letterheads.items %}
+                                                <option value="{{ key }}" {% if key == default_letterhead %}selected{% endif %}>{{ item.label }}</option>
+                                            {% endfor %}
+                                            <option value="custom">Custom Formation / Unit...</option>
+                                        </select>
+                                    </div>
                                     <div class="form-group" style="margin-bottom: 8px;">
                                         <label class="form-label" style="font-size: 0.72rem; color: #94a3b8; text-transform: uppercase;">Digital Signature / Stamp Asset</label>
                                         <select id="doc_field_signature_asset" class="form-control" style="background:#0f172a; border-color:#334155; color:#f8fafc;" onchange="onSignatureAssetChanged(this.value)">
@@ -841,12 +916,16 @@
                             </div>
 
                             <div class="studio-bottom-right-actions">
+                                <button type="button" id="btnStudioOpenTab" class="btn-studio-preview-pdf" onclick="openActiveDocInNewTab()" title="Open document in new browser tab for easy comparison">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+                                    <span>New Tab</span>
+                                </button>
                                 <button type="button" id="btnStudioPreviewPdf" class="btn-studio-preview-pdf" onclick="openActivePdfPreview()" title="Open Standard Military PDF Preview">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                                    <span>Preview PDF</span>
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                    <span>Preview</span>
                                 </button>
                                 <button type="button" class="btn-studio-print" onclick="handleStudioPrint()" title="Print Official Military Document">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                         <polyline points="6 9 6 2 18 2 18 9"></polyline>
                                         <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
                                         <rect x="6" y="14" width="12" height="8"></rect>
@@ -854,22 +933,20 @@
                                     <span>Print</span>
                                 </button>
                                 <button type="button" id="btnDownloadPdf" class="btn-studio-pdf" onclick="handleDocumentPdfDownload()" title="Export Standard Military PDF (AES-256 encrypted if passcode lock is active)">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
                                         <polyline points="14 2 14 8 20 8"></polyline>
-                                        <line x1="16" y1="13" x2="8" y2="13"></line>
-                                        <line x1="16" y1="17" x2="8" y2="17"></line>
                                     </svg>
-                                    <span id="btnDownloadPdfText">Export PDF</span>
+                                    <span id="btnDownloadPdfText">PDF</span>
                                     <span class="download-format-badge badge-pdf" id="pdfEncBadge">A4</span>
                                 </button>
                                 <button type="button" id="btnDownloadResult" class="btn-studio-download" onclick="handleDocumentDownload()" title="Download editable Word document (AES-256 encrypted if passcode lock is active)">
-                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                                         <polyline points="7 10 12 15 17 10"></polyline>
                                         <line x1="12" y1="15" x2="12" y2="3"></line>
                                     </svg>
-                                    <span id="btnDownloadText">Download DOCX</span>
+                                    <span id="btnDownloadText">DOCX</span>
                                     <span class="download-size-badge" id="downloadFileSizeBadge">Ready</span>
                                 </button>
                             </div>
@@ -1024,10 +1101,10 @@
 
 <!-- Officer Profile & Digital Signature Settings Modal -->
 <div class="sec-modal-overlay" id="profileSettingsModal" style="display: none;" onclick="if(event.target === this) closeProfileSettingsModal();">
-    <div class="sec-modal-dialog" style="max-width: 580px; width: 95%; max-height: 90vh; overflow-y: auto;">
+    <div class="sec-modal-dialog" style="max-width: 760px; width: 95%; max-height: 90vh; overflow-y: auto;">
         <div class="sec-modal-header">
             <div class="sec-modal-title-wrap">
-                <div class="sec-badge-icon" style="background: rgba(37,99,235,0.2); color: #60a5fa;">
+                <div class="sec-badge-icon cme-profile-badge">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
                         <circle cx="12" cy="7" r="4"></circle>
@@ -1035,7 +1112,7 @@
                 </div>
                 <div>
                     <h3 class="sec-modal-title">Officer Profile &amp; Saved Defaults</h3>
-                    <p class="sec-modal-subtitle">Manage signing credentials, signatures &amp; smart form dropdowns</p>
+                    <p class="sec-modal-subtitle">College of Military Engineering • Credentials, Signatures &amp; Field Registry</p>
                 </div>
             </div>
             <button type="button" class="sec-modal-close" onclick="closeProfileSettingsModal()">&times;</button>
@@ -1048,6 +1125,7 @@
 
         <form id="profileSettingsForm" class="profile-tab-panel active" data-prof-panel="credentials" onsubmit="event.preventDefault(); handleSaveProfileSettings();">
             <div class="sec-modal-body">
+                <div class="prof-section-heading">Officer Identity &amp; Sign-Off</div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
                     <div class="sec-form-group">
                         <label class="sec-label">First Name</label>
@@ -1107,6 +1185,7 @@
                     </div>
                 </div>
 
+                <div class="prof-section-heading" style="margin-top: 6px;">Station &amp; Weekly Report Defaults</div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
                     <div class="sec-form-group">
                         <label class="sec-label">Default Station Letterhead</label>
@@ -1133,6 +1212,7 @@
                     </div>
                 </div>
 
+                <div class="prof-section-heading" style="margin-top: 6px;">Signature Format &amp; Digital Assets</div>
                 <!-- Signature Format Selector -->
                 <div class="sec-form-group">
                     <label class="sec-label">Default Signature Format</label>
@@ -1182,42 +1262,58 @@
         </form>
 
         <div id="profileDropdownManager" class="profile-tab-panel" data-prof-panel="dropdowns">
-            <div class="sec-modal-body">
-                <div class="sugg-mgr-controls">
-                    <div class="sec-form-group" style="margin-bottom: 0;">
-                        <label class="sec-label" for="suggCategorySelect">FIELD CATEGORY</label>
-                        <select id="suggCategorySelect" class="sec-input" onchange="renderSuggestionManagerList()"></select>
-                    </div>
-                    <div class="sec-form-group" style="margin-bottom: 0;">
-                        <label class="sec-label" for="suggSearchInput">FILTER SAVED OPTIONS</label>
-                        <input type="text" id="suggSearchInput" class="sec-input" placeholder="Search options..." oninput="renderSuggestionManagerList()" />
-                    </div>
-                </div>
+            <div class="sec-modal-body sugg-registry-body">
+                <input type="hidden" id="suggCategorySelect" value="recipient" />
 
-                <div class="sugg-add-box">
-                    <label class="sec-label" for="suggNewValueInput">ADD NEW OPTION TO THIS CATEGORY</label>
-                    <div class="sugg-add-row">
-                        <input type="text" id="suggNewValueInput" class="sec-input" placeholder="Type value to save for quick selection..." maxlength="255" onkeydown="if(event.key==='Enter'){event.preventDefault(); handleAddFieldSuggestion();}" />
-                        <button type="button" class="btn-sec-primary" onclick="handleAddFieldSuggestion()">Add</button>
-                    </div>
-                    <div class="sugg-add-flags">
-                        <label class="sugg-flag-check">
-                            <input type="checkbox" id="suggNewPinned" />
-                            <span>Pin to top</span>
-                        </label>
-                        {% if is_admin %}
-                        <label class="sugg-flag-check">
-                            <input type="checkbox" id="suggNewGlobal" />
-                            <span>Shared CME Default (visible to all users)</span>
-                        </label>
-                        {% endif %}
-                    </div>
-                </div>
+                <div class="sugg-registry-layout">
+                    <!-- Left Rail: Formal Grouped Category Index -->
+                    <aside class="sugg-category-rail" id="suggCategoryRail" aria-label="Dropdown field categories"></aside>
 
-                <div id="suggMgrFeedback" class="sec-feedback-text" style="display: none; margin-bottom: 8px;"></div>
-                <div id="suggManagerList" class="sugg-manager-list"></div>
+                    <!-- Right Main Workspace: Active Category Registry -->
+                    <section class="sugg-registry-main">
+                        <div class="sugg-main-topbar">
+                            <div>
+                                <div class="sugg-main-kicker" id="suggActiveGroupLabel">Addressees &amp; Routing</div>
+                                <h4 class="sugg-main-title" id="suggActiveCatLabel">Recipients (To)</h4>
+                            </div>
+                            <div class="sugg-scope-pills" id="suggScopePills" role="group" aria-label="Filter by source">
+                                <button type="button" class="sugg-scope-btn active" data-scope="all" onclick="setSuggestionScopeFilter('all')">All</button>
+                                <button type="button" class="sugg-scope-btn" data-scope="personal" onclick="setSuggestionScopeFilter('personal')">Personal</button>
+                                <button type="button" class="sugg-scope-btn" data-scope="shared" onclick="setSuggestionScopeFilter('shared')">Shared</button>
+                                <button type="button" class="sugg-scope-btn" data-scope="pinned" onclick="setSuggestionScopeFilter('pinned')">Pinned</button>
+                            </div>
+                        </div>
+
+                        <div class="sugg-toolbar-row">
+                            <input type="text" id="suggSearchInput" class="sec-input sugg-search-input" placeholder="Filter entries..." oninput="renderSuggestionManagerList()" />
+                        </div>
+
+                        <div class="sugg-add-box">
+                            <div class="sugg-add-row">
+                                <input type="text" id="suggNewValueInput" class="sec-input" placeholder="Add new standard entry to this field..." maxlength="255" onkeydown="if(event.key==='Enter'){event.preventDefault(); handleAddFieldSuggestion();}" />
+                                <button type="button" class="btn-sec-primary sugg-add-submit" onclick="handleAddFieldSuggestion()">Add Entry</button>
+                            </div>
+                            <div class="sugg-add-flags">
+                                <label class="sugg-flag-check">
+                                    <input type="checkbox" id="suggNewPinned" />
+                                    <span>Pin to top</span>
+                                </label>
+                                {% if is_admin %}
+                                <label class="sugg-flag-check">
+                                    <input type="checkbox" id="suggNewGlobal" />
+                                    <span>Shared CME Default (visible to all officers)</span>
+                                </label>
+                                {% endif %}
+                            </div>
+                        </div>
+
+                        <div id="suggMgrFeedback" class="sec-feedback-text" style="display: none; margin-bottom: 6px;"></div>
+                        <div id="suggManagerList" class="sugg-manager-list"></div>
+                    </section>
+                </div>
             </div>
-            <div class="sec-modal-footer">
+            <div class="sec-modal-footer" style="justify-content: space-between;">
+                <button type="button" class="sugg-act-btn sugg-act-btn--danger" id="btnClearLearnedSuggestions" onclick="handleClearLearnedSuggestions()" title="Remove unpinned learned entries (preserves defaults and pinned entries)">Clear Learned Entries</button>
                 <button type="button" class="btn-sec-cancel" onclick="closeProfileSettingsModal()">Close</button>
             </div>
         </div>
@@ -1343,6 +1439,34 @@
     </div>
 </div>
 
+<!-- Reusable In-App Confirmation Modal (replaces browser confirm() popups) -->
+<div class="sec-modal-overlay" id="sarvatraConfirmModal" style="display: none; z-index: 10050;" onclick="if(event.target === this) resolveConfirmModal(false);">
+    <div class="sec-modal-dialog sec-modal-sm" style="max-width: 420px; width: 92%;">
+        <div class="sec-modal-header">
+            <div class="sec-modal-title-wrap">
+                <div class="sec-badge-icon cme-profile-badge">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <line x1="12" y1="8" x2="12" y2="12"></line>
+                        <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                    </svg>
+                </div>
+                <div>
+                    <h3 class="sec-modal-title" id="sarvatraConfirmTitle">Confirm Action</h3>
+                </div>
+            </div>
+            <button type="button" class="sec-modal-close" onclick="resolveConfirmModal(false)">&times;</button>
+        </div>
+        <div class="sec-modal-body">
+            <p id="sarvatraConfirmMessage" style="margin: 0; font-size: 0.86rem; color: var(--text-secondary); line-height: 1.5; white-space: pre-line;"></p>
+        </div>
+        <div class="sec-modal-footer">
+            <button type="button" class="btn-sec-cancel" onclick="resolveConfirmModal(false)">Cancel</button>
+            <button type="button" class="btn-sec-primary" id="sarvatraConfirmOkBtn" onclick="resolveConfirmModal(true)">Confirm</button>
+        </div>
+    </div>
+</div>
+
 <!-- Current State Meta for JavaScript -->
 <script>
     window.ACTIVE_CONVERSATION_ID = "{% if active_conversation %}{{ active_conversation.id }}{% else %}{% endif %}";
@@ -1368,6 +1492,6 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{% static 'js/nas-search.js' %}?v=3.9.10"></script>
-<script src="{% static 'js/chat.js' %}?v=3.9.10"></script>
+<script src="{% static 'js/nas-search.js' %}?v=3.9.16"></script>
+<script src="{% static 'js/chat.js' %}?v=3.9.16"></script>
 {% endblock %}

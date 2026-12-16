@@ -12,25 +12,34 @@ from django.utils import timezone
 from .models import FieldSuggestion, UserProfile
 
 
+SUGGESTION_GROUPS = [
+    {'key': 'routing', 'label': 'Addressees & Routing'},
+    {'key': 'content', 'label': 'Content & Subject'},
+    {'key': 'officer', 'label': 'Officer & Signatory'},
+    {'key': 'meetings_leave', 'label': 'Meetings & Leave'},
+]
+
 SUGGESTION_CATEGORIES = [
-    {'key': 'recipient', 'label': 'Recipients (To)', 'multi': False},
-    {'key': 'cc_distribution', 'label': 'CC / Distribution / Attendees', 'multi': True},
-    {'key': 'subject', 'label': 'Subjects & Titles', 'multi': False},
-    {'key': 'venue', 'label': 'Venues', 'multi': False},
-    {'key': 'chairperson', 'label': 'Chairpersons', 'multi': False},
-    {'key': 'authority', 'label': 'Authorities', 'multi': False},
-    {'key': 'leave_type', 'label': 'Leave Types', 'multi': False},
-    {'key': 'station_address', 'label': 'Leave / Contact Addresses', 'multi': False},
-    {'key': 'relieving_officer', 'label': 'Relieving Officers', 'multi': False},
-    {'key': 'enclosures', 'label': 'Enclosures', 'multi': False},
-    {'key': 'action_required', 'label': 'Action Required', 'multi': False},
-    {'key': 'references', 'label': 'References', 'multi': False},
-    {'key': 'from_name', 'label': 'Signatory Names', 'multi': False},
-    {'key': 'from_rank', 'label': 'Ranks', 'multi': False},
-    {'key': 'from_appointment', 'label': 'Appointments / Roles', 'multi': False},
-    {'key': 'from_authority', 'label': 'Signing Authorities (For)', 'multi': False},
-    {'key': 'from_department', 'label': 'Departments / Wings', 'multi': False},
-    {'key': 'station', 'label': 'Stations / Locations', 'multi': False},
+    {'key': 'recipient', 'label': 'Recipients (To)', 'multi': False, 'group': 'routing'},
+    {'key': 'cc_distribution', 'label': 'CC / Distribution / Attendees', 'multi': True, 'group': 'routing'},
+    {'key': 'authority', 'label': 'Authorities', 'multi': False, 'group': 'routing'},
+    {'key': 'references', 'label': 'References', 'multi': False, 'group': 'routing'},
+    {'key': 'subject', 'label': 'Subjects & Titles', 'multi': False, 'group': 'content'},
+    {'key': 'report_category', 'label': 'Weekly Focus / Categories', 'multi': False, 'group': 'content'},
+    {'key': 'section_snippet', 'label': 'Quick-Insert Snippets', 'multi': False, 'group': 'content'},
+    {'key': 'action_required', 'label': 'Action Required', 'multi': False, 'group': 'content'},
+    {'key': 'enclosures', 'label': 'Enclosures', 'multi': False, 'group': 'content'},
+    {'key': 'from_name', 'label': 'Signatory Names', 'multi': False, 'group': 'officer'},
+    {'key': 'from_rank', 'label': 'Ranks', 'multi': False, 'group': 'officer'},
+    {'key': 'from_appointment', 'label': 'Appointments / Roles', 'multi': False, 'group': 'officer'},
+    {'key': 'from_authority', 'label': 'Signing Authorities (For)', 'multi': False, 'group': 'officer'},
+    {'key': 'from_department', 'label': 'Departments / Wings', 'multi': False, 'group': 'officer'},
+    {'key': 'station', 'label': 'Stations / Locations', 'multi': False, 'group': 'officer'},
+    {'key': 'venue', 'label': 'Venues', 'multi': False, 'group': 'meetings_leave'},
+    {'key': 'chairperson', 'label': 'Chairpersons', 'multi': False, 'group': 'meetings_leave'},
+    {'key': 'leave_type', 'label': 'Leave Types', 'multi': False, 'group': 'meetings_leave'},
+    {'key': 'station_address', 'label': 'Leave / Contact Addresses', 'multi': False, 'group': 'meetings_leave'},
+    {'key': 'relieving_officer', 'label': 'Relieving Officers', 'multi': False, 'group': 'meetings_leave'},
 ]
 
 VALID_CATEGORIES = {c['key'] for c in SUGGESTION_CATEGORIES}
@@ -45,6 +54,7 @@ FIELD_TO_CATEGORY = {
     'subject': 'subject',
     'title': 'subject',
     'meeting_title': 'subject',
+    'report_category': 'report_category',
     'venue': 'venue',
     'chairperson': 'chairperson',
     'authority': 'authority',
@@ -150,6 +160,14 @@ DEFAULT_PROFILE_SUGGESTIONS = {
         'For information and necessary action',
         'For compliance by due date',
         'For perusal and approval',
+    ],
+    'report_category': [
+        'General Weekly Update (All Sections)',
+        'IR&D Projects & Trials',
+        'Visits & Industry Interactions',
+        'Internships & Academic Courses',
+        'VC, Seminars & Briefings',
+        'Training & MES Works',
     ],
 }
 
@@ -315,6 +333,51 @@ def upsert_suggestion(user, category, raw_value, *, is_pinned=False, is_global=F
     )
 
 
+_NOISY_TYPO_RE = re.compile(
+    r'\b(?:sned|ot\s+hod|requiremnt|cpapcity|mordern|becasue|becuse|becoz|plz)\b',
+    re.IGNORECASE,
+)
+_NOISY_PROMPT_PREFIX_RE = re.compile(
+    r'^(?:hod|hof|please|kindly|write|draft|send|sned|prepare|create|make|a\s+new\s+lab)\b',
+    re.IGNORECASE,
+)
+_TRAILING_STOPWORD_RE = re.compile(
+    r'\b(?:with|for|of|to|in|on|at|by|from|and|or|the|a|an)$',
+    re.IGNORECASE,
+)
+
+
+def is_noisy_auto_learn_value(category, clean_val):
+    """Reject raw messy prompt fragments/typos from auto-learning into dropdowns."""
+    val = str(clean_val or '').strip()
+    if not val:
+        return True
+    if _NOISY_TYPO_RE.search(val):
+        return True
+    if category == 'subject':
+        words = val.split()
+        if len(words) > 12 or len(val) > 110:
+            return True
+        if val[0].islower() and len(words) >= 4:
+            return True
+        if _NOISY_PROMPT_PREFIX_RE.match(val) and len(words) >= 4:
+            return True
+        if _TRAILING_STOPWORD_RE.search(val) and len(words) >= 5:
+            return True
+    return False
+
+
+def clear_non_default_suggestions(user, category=None):
+    """Bulk-delete non-default, unpinned personal suggestions for cleanup."""
+    if not user or not user.is_authenticated:
+        return 0
+    qs = FieldSuggestion.objects.filter(user=user, is_default=False, is_pinned=False)
+    if category:
+        qs = qs.filter(category=category)
+    deleted_count, _ = qs.delete()
+    return deleted_count
+
+
 def record_field_suggestions_usage(user, doc_type, fields):
     """
     Learn non-empty values used during document creation/editing for this user only,
@@ -341,6 +404,8 @@ def record_field_suggestions_usage(user, doc_type, fields):
             if not clean_val or len(clean_val) > 180:
                 continue
             if norm_val.startswith(IGNORED_PLACEHOLDER_PREFIXES):
+                continue
+            if is_noisy_auto_learn_value(category, clean_val):
                 continue
 
             item = FieldSuggestion.objects.filter(

@@ -50,24 +50,12 @@ echo [*] Checking static assets...
 "%PY_CMD%" manage.py collectstatic --noinput
 echo.
 
-:: 4. Launch web browser automatically
-set "URL_SUFFIX="
-if not "%SARVATRA_PORT%"=="80" set "URL_SUFFIX=:%SARVATRA_PORT%"
-echo [*] Opening browser to http://127.0.0.1%URL_SUFFIX% ...
-start "" "http://127.0.0.1%URL_SUFFIX%"
-
-:: 5. Display Network URLs & Start Server
-echo =====================================================================
-echo [*] Starting server on %SARVATRA_BIND_HOST%:%SARVATRA_PORT% (Press Ctrl+C to stop)
-"%PY_CMD%" -c "import os, socket; port=os.environ['SARVATRA_PORT']; suffix='' if port=='80' else f':{port}'; print(f'[*] Local Access:   http://127.0.0.1{suffix}'); ips=sorted({i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET) if not i[4][0].startswith('127.')}); [print(f'[*] Network Access: http://{ip}{suffix}') for ip in ips]"
-echo     (If port 80 is blocked or in use, run as Administrator or set SARVATRA_PORT=8080)
-echo =====================================================================
-echo.
-"%PY_CMD%" -c "import waitress" >nul 2>&1
-if not errorlevel 1 (
-    "%PY_CMD%" -c "import os; from waitress import serve; from ollama_web.wsgi import application; serve(application, host=os.environ['SARVATRA_BIND_HOST'], port=int(os.environ['SARVATRA_PORT']), threads=16)"
-) else (
-    "%PY_CMD%" manage.py runserver %SARVATRA_BIND_HOST%:%SARVATRA_PORT% --noreload
+:: 4. Start Server & open browser (with duplicate-instance guard & port fallback)
+"%PY_CMD%" run_desktop.py --skip-prepare
+if errorlevel 1 (
+    echo [ERROR] Failed to launch Sarvatra AI server.
+    pause
+    exit /b 1
 )
 
 pause

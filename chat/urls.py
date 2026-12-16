@@ -27,6 +27,7 @@ urlpatterns = [
     path('api/documents/<uuid:document_id>/verify-pin/', views.verify_document_pin_api, name='verify_document_pin_api'),
     path('api/documents/<uuid:document_id>/toggle-final/', views.toggle_document_final_api, name='toggle_document_final_api'),
     path('api/documents/<uuid:document_id>/detail/', views.get_document_detail_api, name='get_document_detail_api'),
+    path('documents/<uuid:document_id>/view/', views.view_document_page, name='view_document_page'),
     path('api/documents/<uuid:document_id>/download/', views.download_document_api, name='download_document_api'),
     path('api/documents/<uuid:document_id>/pdf/', views.download_pdf_api, name='download_pdf_api'),
     path('api/documents/<uuid:document_id>/delete/', views.delete_document_api, name='delete_document_api'),
@@ -42,6 +43,7 @@ urlpatterns = [
     # Smart Dropdown Field Suggestions APIs
     path('api/field-suggestions/', views.list_field_suggestions_api, name='list_field_suggestions_api'),
     path('api/field-suggestions/add/', views.add_field_suggestion_api, name='add_field_suggestion_api'),
+    path('api/field-suggestions/clear/', views.clear_field_suggestions_api, name='clear_field_suggestions_api'),
     path('api/field-suggestions/<uuid:suggestion_id>/update/', views.update_field_suggestion_api, name='update_field_suggestion_api'),
     path('api/field-suggestions/<uuid:suggestion_id>/delete/', views.delete_field_suggestion_api, name='delete_field_suggestion_api'),
 
